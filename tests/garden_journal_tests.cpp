@@ -16,6 +16,15 @@ int main(int argc,char**){
     ULONG_PTR token{};GdiplusStartupInput init;
     assert(GdiplusStartup(&token,&init,nullptr)==Ok);
     {
+        State s;Meals meals;
+        s.remember(42,{Kind::Meal,0,0,{0}});
+        auto order=meals.begin(s,garden::Food::MilkTea,0,1,{{1,0}});
+        assert(meals.bite(s,order.id,1,1,42).completed);
+        auto& entries=s.days.front().entries;
+        assert(entries.size()==2 && memory(entries.back())==L"你喂我吃了糖果");
+        assert(memory(entries.front())==L"你给我喝了奶茶");
+    }
+    {
         State s;s.firstDay=20772;s.level=L"27";s.xp=56;
         s.record(20816,Kind::Reunion,0);
         s.record(20818,Kind::Gift,2,int(garden::Food::Cake),47);
@@ -25,14 +34,33 @@ int main(int argc,char**){
         s.touch(20818,1,0);assert(p.current(s,20818)->day==20816);
         p.next(s,20818,1);
         assert(p.date==20818);
-        assert(memory(s.days[0].entries.back()).find(L"芒果")!=std::wstring::npos);
-        {
-            Bitmap image(390,448,PixelFormat32bppPARGB);
+        assert(itemName(s.days[0].entries.back())==L"芒果蛋糕");
+        assert(!p.adjacent(s,20818,1));
+        p.select(s,20818,230,247+summaryHeight);
+        assert(p.row==3);
+        p.select(s,20818,120,95+summaryHeight);
+        assert(p.detail && p.detail->recipe==47);
+        p.select(s,20818,195,16);
+        assert(!p.detail && p.row==3);
+        p.select(s,20818,196,16);
+        assert(!p.detail && p.row==3);
+        p.select(s,20818,22,54+summaryHeight);
+        assert(p.date==20816 && !p.row);
+        p.select(s,20818,133,54+summaryHeight);
+        assert(p.date==20816);
+        p.select(s,20818,132,246+summaryHeight);
+        assert(!p.date && !p.row);
+        auto preview=[&](Page pg,const wchar_t* path,float zoom){
+            Bitmap image(int(Journal::width*zoom),int(Journal::height*zoom),PixelFormat32bppPARGB);
             Graphics g(&image);
-            Journal::draw(g,s,20818,p);
+            g.ScaleTransform(zoom,zoom);
+            Journal::draw(g,s,20818,pg);
             CLSID png{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
-            assert(image.Save(L"build/garden-journal.png",&png)==Ok);
-        }
+            assert(image.Save(path,&png)==Ok);
+        };
+        preview(p,L"build/garden-journal.png",1.5f);
+        p.detail=s.days.front().entries.back();
+        preview(p,L"build/garden-journal-detail.png",1.f);
         if(desktop){
             HWND owner=CreateWindowW(L"STATIC",L"",WS_POPUP,0,0,100,100,nullptr,nullptr,nullptr,nullptr);
             assert(owner);
@@ -45,7 +73,14 @@ int main(int argc,char**){
                     assert(j.visible());
                     auto w=FindWindowW(L"EmmaWoods.Pixel.Journal",nullptr);
                     assert(w && IsWindowVisible(w));
-                    SendMessageW(w,WM_LBUTTONUP,0,MAKELPARAM(54,202));
+                    RECT r{};assert(GetWindowRect(w,&r));
+                    assert(r.right-r.left==MulDiv(Journal::width,GetDpiForWindow(owner),96));
+                    assert(r.bottom-r.top==int(std::ceil(Journal::height*GetDpiForWindow(owner)/96.f)));
+                    auto turns=j.pageTurns();
+                    SendMessageW(w,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),0);
+                    assert(j.pageTurns()==turns+1);
+                    SendMessageW(w,WM_LBUTTONUP,0,MAKELPARAM(22,MulDiv(55+summaryHeight,GetDpiForWindow(owner),96)));
+                    assert(j.pageTurns()==turns+2);
                     j.update(std::make_shared<State>(s),20818);
                     j.close();assert(!j.visible());
                     if(!i)objects=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);

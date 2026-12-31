@@ -107,7 +107,7 @@ auto Model::nymphPose(const Rig& r) const {
     // head to counter the shoulder lean without changing either stride.
     float bearing=std::remainder(r.yaw+r.look,360.f);
     float angle=std::abs(bearing);
-    float counterTilt=smooth((angle-8)/17)*smooth((74-angle)/32)*(1-travel);
+    float counterTilt=smooth((angle-8)/17)*smooth((74-angle)/32)*(1-travel)*(1-r.nap.fold);
     float balance=-5.86f*std::clamp(bearing/24,-1.f,1.f);
     float strideTilt=travel*(lead*4.1f-.30f*r.tilt);
     Rotation roll((r.tilt+.65f*rest)*(1-.84f*counterTilt)+balance*counterTilt+strideTilt);

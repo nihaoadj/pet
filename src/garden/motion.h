@@ -1,5 +1,6 @@
 #pragma once
 #include "choreography.h"
+#include <vector>
 
 namespace garden {
 // The choreography uses 1.79 units per pixel of the 192 x 500 video crop.
@@ -17,6 +18,16 @@ struct V {
     }
 };
 inline float smooth(float v){v=std::clamp(v,0.f,1.f);return v*v*(3-2*v);}
+namespace sitting {
+constexpr float length=92.f,angle=1.3f,lift=11.f;
+constexpr float stoolTop=323-lift;
+inline const float fullDrop=length*(1-std::cos(angle))-lift;
+// Take up the bend early so the torso doesn't accelerate into the stool.
+inline float flex(float w){return angle*w*(1+.36f*(1-w));}
+inline float drop(float w){return fullDrop*(1-std::cos(flex(w)))/(1-std::cos(angle));}
+inline float reach(float w){return length*std::sin(flex(w));}
+inline float lean(float w){return 4*w*(1-w);}
+}
 inline V mix(V a,V b,float t){return a+(b-a)*t;}
 inline float blend(float a,float b,float t){return a+(b-a)*t;}
 
@@ -94,7 +105,17 @@ constexpr Arm neutralArm(V shoulder,actions::Reach hand,float side) {
 constexpr Arm home[2]{neutralArm({346,321},actions::caseHand,-1),
                      neutralArm({452,333},actions::freeHand,1)};
 constexpr Leg stance[2]{{{363,666},{359,824},0},{{424,675},{434,810},0}};
+#include "study_sketch.inl"
+#include "study_pose.inl"
+// Model units. The top is viewed slightly from above. All contact points
+// sample the same plane, including the near and far edges of the wood.
+constexpr float restSurface(float z){return 248.f-sitting::lift+.24f*(z-90);}
+struct RestTrack {
+    float lap=0,table=0,fold=0,reach=0,settle=0,asleep=0;
+};
 struct Rig {
+    RestTrack nap{};
+    DeskPose desk{};
     Arm arm[2];
     Leg leg[2];
     Gait gait;
@@ -107,7 +128,8 @@ struct Rig {
 inline Rig solve(const Frame& f) {
     Scene s=f.scene;
     const Pose p=s==Scene::Still?Pose{}:f.pose;
-    const float a=float(std::fmod(p.age,7200.)), t=float(std::fmod(p.time,7200.));
+    const float a=float(s==Scene::Sleep?std::min(p.age,settleTime(f.restPose)):std::fmod(p.age,7200.));
+    const float t=float(std::fmod(p.time,7200.));
     const float length=float(duration(s));
     auto from=[&](float at,float span) {return smooth((a-at)/span);};
     auto arc=[&](float start,float end) {
@@ -121,7 +143,15 @@ inline Rig solve(const Frame& f) {
     if(length>0 && !f.studying) amount*=smooth((length-a)/fade);
     if (fall || s==Scene::Slide) amount=1;
     if (s==Scene::Idle || s==Scene::Still || s==Scene::Land) amount=0;
+    if(s==Scene::Sleep)amount=from(0,.83f);
     if(f.feedingNow())amount=f.meal().amount;
+    auto studyPose=f.studyPose;
+    if(s==Scene::Read && (!f.focused || !studyPose.active)){
+        studyPose={};studyPose.time=a;
+        float age=f.studying?std::fmod(a,35.f):a;
+        studyPose.page=std::clamp((age-(f.studying?26.f:2.f))/1.2f,0.f,1.f);
+    }
+    if(s==Scene::Read)amount*=1-smooth(studyPose.finish);
     const float beat=std::sin(a*6.2f);
     const float breeze=std::sin(t*2.31f);
     Rig r;
@@ -194,7 +224,7 @@ inline Rig solve(const Frame& f) {
     case Scene::Wave:
         hand[1]={68+5*beat,145+19*std::sin(12*a),161+25*std::sin(12*a-.35f),.96f};
         head=-12;torso=4;hem=-3;break;
-    case Scene::Offer: case Scene::Eat: case Scene::Withdraw: case Scene::Present: case Scene::Accept: {
+    case Scene::Offer: case Scene::Eat: case Scene::Withdraw: case Scene::Present: case Scene::Accept: case Scene::Retract: {
         const auto m=f.meal();
         r.yaw+=amount*(8*m.followX-3*m.joy);
         r.look=amount*(12*m.followX+4*m.joy);
@@ -204,8 +234,9 @@ inline Rig solve(const Frame& f) {
         head=3*m.followX-3*m.lift+1.3f*m.chew+9*m.joy;
         bow=.27f*m.followY+.31f*m.reach-.22f*m.lift+.15f*m.bite+
             .058f*m.chew-.23f*m.joy;
-        if(f.serving.food==Food::Milk)bow-=.4f*m.bite;
-        if(s==Scene::Present || s==Scene::Accept) {
+        if(f.serving.food==Food::Milk)bow-=.22f*m.bite;
+        if(f.serving.food==Food::MilkTea)head+=3*m.lift;
+        if(s==Scene::Present || s==Scene::Accept || s==Scene::Retract) {
             bow=.46f*(1-m.serve)-.11f*m.joy;
             head=6*m.serve+3*m.joy;
         } else {
@@ -220,9 +251,59 @@ inline Rig solve(const Frame& f) {
     case Scene::Read: case Scene::Gift:
         bow=s==Scene::Read?.75f:.12f;
         both({12,-103,-90,.75f});
-        head=s==Scene::Read ? 3*breeze:-11;break;
-    case Scene::Sleep:
-        bow=.83f+.1f*breeze;head=15;torso=-3;y=8+3*breeze;break;
+        head=-11;
+        if(s==Scene::Read){
+            r.desk=studyGeometry(studyPose,amount,r.breath);
+            bow=r.desk.bow;head=r.desk.tilt+.62f*breeze;
+            r.look+=r.desk.look*amount;
+        }
+        break;
+    case Scene::Stretch: {
+        // Rise from the book, open the elbows, then let the wrists trail.
+        for(int i=0;i<2;++i) {
+            const float delay=i*.12f;
+            const float open=from(.28f+delay,.94f)*(1-from(1.81f+delay,.93f));
+            const float reach=from(.44f+delay,.96f)*(1-from(1.95f+delay,.86f));
+            hand[i]={16+97*open,32+101*reach,29+109*reach,.96f};
+        }
+        const float inhale=arc(.32f,2.81f);
+        bow=-.26f*inhale;head=6*inhale;torso=-4*inhale;y=-6*inhale;
+        break;
+    }
+    case Scene::Yawn: {
+        const float cover=from(.16f,.71f)*(1-from(2.12f,.84f));
+        hand[1]={7+13*cover,12-153*cover,8-161*cover,.94f};
+        head=-9*cover;bow=.46f*arc(1.6f,3.5f)-.21f*cover;
+        y=7*arc(1.69f,3.5f);torso=3*cover;
+        break;
+    }
+    case Scene::Sleep: {
+        float inhale=std::sin(t*1.52f);
+        r.breath=blend(r.breath,1.46f*inhale,amount);
+        r.nap.asleep=from(float(settleTime(f.restPose))-.32f,.32f);
+        if(f.restPose==RestPose::Standing){
+            bow=.83f+.06f*inhale;head=15;torso=-3;y=8+2*inhale;break;
+        }
+        r.caseScale=1-from(.04f,.4f);
+        r.seat=from(.09f,.89f);
+        if(f.restPose==RestPose::Seated){
+            r.nap.lap=from(.21f,.97f);
+            bow=.85f*from(.56f,.93f)+.06f*inhale;
+            head=-21*from(.58f,1.02f);torso=-6*r.seat;
+            r.look=-22*r.seat;
+            break;
+        }
+        auto& n=r.nap;
+        n.table=from(.58f,.68f);
+        n.reach=from(.14f,.96f);
+        n.settle=from(1.08f,.64f);
+        n.fold=.42f*from(.34f,1.09f)+.58f*from(1.35f,.98f);
+        // The chest follows the arms. The head turns before it settles.
+        bow=.54f*from(.22f,1.04f)+1.08f*from(1.47f,.95f)+.012f*inhale;
+        head=-17*from(1.18f,1.12f);torso=-3*n.fold;
+        r.look=27*from(.74f,1.27f);
+        break;
+    }
     case Scene::Walk: case Scene::Run: {
         const auto& g=r.gait;
         r.yaw=(1.5f*breeze+float(p.gazeX)*2.f-13.f)*restWeight+p.facing*g.angle*amount;
@@ -241,14 +322,32 @@ inline Rig solve(const Frame& f) {
         y=s==Scene::Slide?26.f:0;break;
     default:break;
     }
-    if(s==Scene::Read && f.focused)r.seat=feeding::ease((a-.16f)/.8f);
+    if(s==Scene::Read && f.focused){
+        const float standing=smooth(studyPose.standing);
+        r.seat=studyPose.sit>=0?smooth(studyPose.sit):
+            feeding::ease((a-.12f)/.88f)*amount*(1-standing);
+        r.yaw-=32*standing*amount;r.look-=12*standing*amount;
+        if(studyPose.mode==study::Computer){
+            r.yaw=blend(r.yaw,0,r.desk.fold);
+            r.look=blend(r.look,r.desk.look,r.desk.fold);
+        }
+    }
     if(r.seat>0) {
         // The legs bend forward around the hip as the torso lowers. Both
         // soles stay at their normal height throughout the transition.
-        r.lowering=(1-std::cos(1.3f*r.seat))*92*modelScale;
+        r.lowering=sitting::drop(r.seat)*modelScale;
         r.belt.y+=r.lowering;
+        // Move the shoulders over the knees before contact / lift-off.
+        const float shift=sitting::lean(r.seat);
+        r.leanBack-=.66f*shift;
+        bow+=.22f*shift;
+        head-=3.6f*shift;
         r.yaw-=13*r.seat;
         r.look+=8*r.seat;
+        if(r.nap.fold>0){
+            r.yaw*=1-r.nap.reach;
+            r.look-=8*r.seat;
+        }
     }
     const float follow=keyed?1.f:amount;
     r.belt=r.belt+V{x,y}*follow+V{7,0}*restWeight;
@@ -260,6 +359,13 @@ inline Rig solve(const Frame& f) {
     r.skirt=hem*follow+1.9f*restWeight+.53f*std::sin(t*2.31f-.75f);
     auto upper=[&](V v){return r.belt+(v-V{399,453}).turn(r.twist)+V{0,r.breath};};
     r.chin=upper({399-18*restWeight,278})+V{0,6*r.nod+r.gait.duck*r.gait.weight*modelScale};
+    if(r.nap.fold>0){
+        float angle=1.042f*r.nap.fold;
+        r.leanBack=-std::sin(angle)*4.52f;
+        r.chin.y+=175*(1-std::cos(angle));
+        r.chin.x-=9*r.nap.fold;
+        r.twist*=1-.8f*r.nap.fold;
+    }
     for(int i=0;i<2;++i){
         const float dir=i?1.f:-1.f;
         auto& b=r.arm[i];const auto& rest=home[i];

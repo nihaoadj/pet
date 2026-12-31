@@ -12,6 +12,7 @@ using namespace garden;
 namespace {
 const CLSID png={0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
 #include "icon.h"
+#include "garden_icon.h"
 bool stand(Painter& artist) {
     constexpr int size=1080;
     Bitmap portrait(436,size,PixelFormat32bppPARGB);
@@ -28,7 +29,9 @@ bool pixelArt(Painter& artist,Costume skin) {
     const bool detailed=skin!=Costume::Classic,nymph=skin==Costume::Nymph;
     const bool wilis=skin==Costume::Wilis;
     const bool kitty=skin==Costume::Kitty;
-    std::string base=wilis?"build/garden-wilis":kitty?"build/garden-kitty":nymph?"build/garden-nymph":detailed?"build/garden-idol":"build/garden-pixel";
+    const bool qing=skin==Costume::Chuqing;
+    const bool tulip=skin==Costume::Tulip;
+    std::string base=tulip?"build/garden-tulip":qing?"build/garden-chuqing":wilis?"build/garden-wilis":kitty?"build/garden-kitty":nymph?"build/garden-nymph":detailed?"build/garden-idol":"build/garden-pixel";
     std::wstring path(base.begin(),base.end());
     constexpr int n=PixelArt::size*2;
     Bitmap sheet(n*3,n*2,PixelFormat32bppPARGB);
@@ -50,6 +53,21 @@ bool pixelArt(Painter& artist,Costume skin) {
             g.FillRectangle(&dusk,0,n,n*3,n);
             for(int i=3;i<6;++i)scenes[i]=Scene::WilisBloom;
             times[3]=2.05;times[4]=4;times[5]=6.2;
+        }
+        if(tulip) {
+            g.Clear(Color(0xfffff4de));
+            SolidBrush garden(Color(0xff1b363c));
+            g.FillRectangle(&garden,0,n,n*3,n);
+            for(int i=3;i<6;++i)scenes[i]=Scene::TulipEntry;
+            times[3]=4.54;times[4]=7.16;times[5]=12.96;
+        }
+        if(qing) {
+            g.Clear(Color(0xfff4efdc));
+            SolidBrush lake(Color(0xff274544));
+            g.FillRectangle(&lake,0,n,n*3,n);
+            scenes[3]=Scene::ChuqingEntry;times[3]=10.23;
+            scenes[4]=Scene::ChuqingEntry;times[4]=13.22;
+            scenes[5]=Scene::ChuqingChase;times[5]=11.68;
         }
         if(kitty) {
             for(int i=3;i<6;++i)scenes[i]=Scene::KittyEntry;
@@ -75,27 +93,156 @@ bool pixelArt(Painter& artist,Costume skin) {
         Bitmap portrait(732,510,PixelFormat32bppPARGB);
         Graphics ctx(&portrait);
         ctx.Clear(nymph?Color(255,237,246,224):detailed?Color(255,255,239,242):Color(255,236,242,249));
-        ctx.TranslateTransform(-381,-21);
+        if(tulip) {
+            ctx.Clear(Color(0xff234141));
+            ctx.TranslateTransform(-.5f*1840+376,-175);
+            ctx.ScaleTransform(1840.f/1512,1840.f/1512);
+        } else ctx.TranslateTransform(-381,-21);
         ctx.ScaleTransform(1512.f/canvas,1512.f/canvas);
         artist.draw(ctx,{{},Scene::Still});
         if(portrait.Save((path+L"-face.png").c_str(),&png)!=Ok)return false;
+    }
+    if(skin==Costume::Classic){
+        // Frame the straw hat and apron tightly in the 1008px standing pose.
+        // Supply exact small Windows sizes so scaling keeps the buttons even.
+        constexpr int sizes[]{16,20,24,32,40,48,64,96,128,256};
+        return icon((base+".ico").c_str(),[&](Graphics& ctx,int n){
+            if(n==16)return classicIcon::paint(ctx,classicIcon::pixels16);
+            if(n==20)return classicIcon::paint(ctx,classicIcon::pixels20);
+            if(n==24)return classicIcon::paint(ctx,classicIcon::pixels24);
+            ctx.SetInterpolationMode(n>=128?InterpolationModeNearestNeighbor:InterpolationModeHighQualityBicubic);
+            ctx.SetPixelOffsetMode(PixelOffsetModeHalf);
+            ctx.DrawImage(&sprite,Rect(0,0,n,n),333,55,318,318,UnitPixel);
+        },sizes);
     }
     return icon((base+".ico").c_str(),[&](Graphics& ctx,int n){
         ctx.SetInterpolationMode(InterpolationModeNearestNeighbor);
         ctx.SetPixelOffsetMode(PixelOffsetModeHalf);
         constexpr int crop=8;
-        ctx.DrawImage(&sprite,Rect(0,0,n,n),38*crop,0,48*crop,48*crop,UnitPixel);
+        if(tulip)ctx.DrawImage(&sprite,Rect(0,0,n,n),362,114,267,267,UnitPixel);
+        else ctx.DrawImage(&sprite,Rect(0,0,n,n),38*crop,0,48*crop,48*crop,UnitPixel);
     });
 }
-bool entryPreview(Painter& artist,bool wilis) {
+// Keep the close-up at the model's native sampling density. The first
+// shot is the complete turn. The second is the end of the entrance
+// (9.85 to 14.75 s), including the two-frame squeeze of the button eyes.
+bool tulipPortrait(Painter& artist,bool wings=false) {
+    _setmode(_fileno(stdout),_O_BINARY);
+    constexpr int n=1800,w=840,h=680,fps=60;
+    std::vector<unsigned> image(n*n),paper(w*h),frame(w*h);
+    Bitmap source(n,n,n*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(image.data()));
+    {
+        Bitmap bg(w,h,w*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(paper.data()));
+        Graphics g(&bg);
+        LinearGradientBrush sky(Point(0,0),Point(0,h+1),Color(0xff142835),Color(0xff37564e));
+        g.FillRectangle(&sky,0,0,w,h);
+        for(int i=0;i<43;++i){
+            SolidBrush light(Color(3,248,200,123));
+            g.FillEllipse(&light,-86+9*i,-284+10*i,1012-18*i,1044-16*i);
+        }
+    }
+    Graphics g(&source);
+    g.ScaleTransform(float(n)/canvas,float(n)/canvas);
+    auto capture=[&](const Garden& role,int start,unsigned white=0){
+        artist.draw(g,role.frame(),image.data());
+        for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+            unsigned p=image[(start+y)*n+470+x],a=255-(p>>24),bg=paper[y*w+x];
+            auto ch=[&](int s){
+                unsigned value=(bg>>s)&255;
+                value+=((255-value)*white+127)/255;
+                return (((p>>s)&255)+value*a/255)<<s;
+            };
+            frame[y*w+x]=0xff000000|ch(16)|ch(8)|ch(0);
+        }
+        return std::fwrite(frame.data(),w*4,h,stdout)==h;
+    };
+    if(wings){
+        // Check the pale wing over white at normal speed, then follow
+        // the actual turn at half speed with both tips in the frame.
+        Garden role(12);
+        role.pet.roam=false;
+        role.play(Scene::Idle);
+        for(int i=0;i<96;++i){
+            if(!capture(role,386,unsigned(255*smooth((96-i)/30.f))))return false;
+            role.tick(1./fps,{0,0,1600,900},600,0,0);
+        }
+        role.play(Scene::Toolbox);
+        for(int i=0;i<516;++i){
+            if(!capture(role,386))return false;
+            role.tick(.5/fps,{0,0,1600,900},600,0,0);
+        }
+        return true;
+    }
+    for(bool finale:{false,true}){
+        Garden role(12);
+        role.pet.roam=false;
+        role.play(finale?Scene::TulipEntry:Scene::Toolbox);
+        for(int i=0;i<(finale?885:306);++i) {
+            if(!finale || i>=591){
+                // Tilt the camera up as she leans towards the viewer.
+                int start=finale?int(135*(1-smooth((i-582)/52.f)+smooth((i-810)/72.f))):132;
+                if(!capture(role,start))return false;
+            }
+            role.tick(1./fps,{0,0,1600,900},600,0,0);
+        }
+    }
+    return true;
+}
+bool entryPreview(Painter& artist,Scene scene) {
+    const bool wilis=scene==Scene::WilisBloom,qing=scene==Scene::ChuqingEntry || chuqingGesture(scene);
     _setmode(_fileno(stdout),_O_BINARY);
     constexpr int n=600;
     std::vector<unsigned> rgba(n*n);
     Bitmap image(n,n,n*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(rgba.data()));
     Garden role(12);
     role.pet.roam=false;
-    role.play(wilis?Scene::WilisBloom:Scene::KittyEntry);
-    for(int i=0;i<(wilis?672:384);++i) {
+    role.play(scene);
+    constexpr int fps=60;
+    int frames=int(std::round((duration(scene)+.8)*fps));
+    if(scene==Scene::KittyEntry)frames=384;
+    std::vector<unsigned> paper(n*n);
+    const bool tulip=scene==Scene::TulipEntry;
+    const bool stageBackground=idolScene(scene) || scene==Scene::Toolbox;
+    if(tulip) {
+        Bitmap bg(n,n,n*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(paper.data()));
+        Graphics g(&bg);
+        LinearGradientBrush sky(Point(0,0),Point(0,n+1),Color(0xff11222e),Color(0xff39604c));
+        g.FillRectangle(&sky,0,0,n,n);
+        for(int j=0;j<30;++j){
+            SolidBrush glow(Color(4,247,210,138));
+            g.FillEllipse(&glow,9+7*j,-242+9*j,584-14*j,745-18*j);
+        }
+        for(int j=0;j<9;++j){
+            SolidBrush shade(Color(15,10,29,27));
+            g.FillEllipse(&shade,194+j*8,555+j*2,203-j*16,37-j*4);
+        }
+    } else if(nymphScene(scene)){
+        Bitmap bg(n,n,n*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(paper.data()));
+        Graphics g(&bg);
+        LinearGradientBrush sky(Point(0,0),Point(0,n),Color(0xff0d101b),Color(0xff213631));
+        g.FillRectangle(&sky,0,0,n,n);
+        for(int j=0;j<20;++j){
+            SolidBrush glow(Color(5,130,160,102));
+            g.FillEllipse(&glow,6*j,526+j*2,n-12*j,143-j*4);
+        }
+    } else if(stageBackground) {
+        Bitmap bg(n,n,n*4,PixelFormat32bppARGB,reinterpret_cast<BYTE*>(paper.data()));
+        Graphics g(&bg);
+        LinearGradientBrush sky(Point(0,0),Point(0,n),Color(0xff161631),Color(0xff503658));
+        g.FillRectangle(&sky,0,0,n,n);
+    } else if(qing) {
+        Bitmap bg(n,n,n*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(paper.data()));
+        Graphics g(&bg);
+        LinearGradientBrush lake(Point(0,0),Point(0,n),Color(0xff162e34),Color(0xff5e8982));
+        g.FillRectangle(&lake,0,0,n,n);
+        for(int j=0;j<14;++j){
+            SolidBrush haze(Color(8,235,228,189));
+            g.FillEllipse(&haze,48+9*j,4+13*j,504-18*j,606-26*j);
+        }
+        SolidBrush shadow(Color(48,19,47,45));
+        g.FillEllipse(&shadow,210,566,172,12);
+    }
+    for(int i=0;i<frames;++i) {
         {
             Graphics g(&image);
             g.ScaleTransform(float(n)/canvas,float(n)/canvas);
@@ -103,11 +250,17 @@ bool entryPreview(Painter& artist,bool wilis) {
         }
         for(int y=0;y<n;++y)for(int x=0;x<n;++x) {
             auto& p=rgba[y*n+x];
+            if((tulip || nymphScene(scene)) && (p>>24)<255) {
+                unsigned bg=paper[y*n+x],a=255-(p>>24);
+                auto ch=[&](int shift){return (((p>>shift)&255)+((bg>>shift)&255)*a/255)<<shift;};
+                p=0xff000000|ch(16)|ch(8)|ch(0);
+            }
+            if(!p && (qing || stageBackground))p=paper[y*n+x];
             if(!p && wilis)p=0xff182343;
             if(!p)p=y<535?0xfffbdde6:((x/60+(y-535)/36)%2?0xfffff5f6:0xfff4c9da);
         }
         if(std::fwrite(rgba.data(),n*4,n,stdout)!=n)return false;
-        role.tick(1./60,{0,0,1600,900},n,0,0);
+        role.tick(1./fps,{0,0,1600,900},n,0,0);
     }
     return true;
 }
@@ -311,11 +464,26 @@ int main(int argc,char** argv) {
         bool nymph=argc>1 && !std::strcmp(argv[1],"nymph");
         bool kitty=argc>1 && !std::strcmp(argv[1],"kitty");
         bool wilis=argc>1 && !std::strcmp(argv[1],"wilis");
-        if(wilis || idol || nymph || kitty || (argc>1 && !std::strcmp(argv[1],"pixel"))) {
+        bool qing=argc>1 && !std::strcmp(argv[1],"chuqing");
+        bool tulip=argc>1 && !std::strcmp(argv[1],"tulip");
+        if(tulip || qing || wilis || idol || nymph || kitty || (argc>1 && !std::strcmp(argv[1],"pixel"))) {
             artist.pixelStyle(true);
-            auto skin=wilis?Costume::Wilis:kitty?Costume::Kitty:nymph?Costume::Nymph:idol?Costume::Idol:Costume::Classic;
+            auto skin=tulip?Costume::Tulip:qing?Costume::Chuqing:wilis?Costume::Wilis:kitty?Costume::Kitty:nymph?Costume::Nymph:idol?Costume::Idol:Costume::Classic;
             artist.costume(skin);
-            ok=argc==2?pixelArt(artist,skin):(wilis || kitty) && !std::strcmp(argv[2],"entry")?entryPreview(artist,wilis):
+            ok=argc==2?pixelArt(artist,skin):
+                idol && !std::strcmp(argv[2],"entry")?entryPreview(artist,Scene::IdolEntry):
+                nymph && !std::strcmp(argv[2],"entry")?entryPreview(artist,Scene::NymphEntry):
+                nymph && !std::strcmp(argv[2],"swing")?entryPreview(artist,Scene::NymphSwing):
+                nymph && !std::strcmp(argv[2],"ward")?entryPreview(artist,Scene::NymphWard):
+                idol && !std::strcmp(argv[2],"turn")?entryPreview(artist,Scene::Toolbox):
+                idol && !std::strcmp(argv[2],"bloom")?entryPreview(artist,Scene::IdolBloom):
+                tulip && !std::strcmp(argv[2],"entry")?entryPreview(artist,Scene::TulipEntry):
+                tulip && !std::strcmp(argv[2],"turn")?tulipPortrait(artist):
+                tulip && !std::strcmp(argv[2],"wings")?tulipPortrait(artist,true):
+                qing && !std::strcmp(argv[2],"breeze")?entryPreview(artist,Scene::ChuqingBreeze):
+                qing && !std::strcmp(argv[2],"chase")?entryPreview(artist,Scene::ChuqingChase):
+                (qing || wilis || kitty) && !std::strcmp(argv[2],"entry")?
+                    entryPreview(artist,qing?Scene::ChuqingEntry:wilis?Scene::WilisBloom:Scene::KittyEntry):
                 !std::strcmp(argv[2],"gait")?gaitPreview(artist,true):pixelReel(artist);
         }
         else if(argc>1 && !std::strcmp(argv[1],"gait"))ok=gaitPreview(artist);

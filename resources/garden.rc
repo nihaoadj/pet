@@ -1,9 +1,16 @@
 #pragma code_page(65001)
 #include <windows.h>
+#ifdef GARDENER_PIXEL
+#include "../src/garden/version.h"
+#else
+#define GARDEN_VERSION 1,0,0,0
+#define GARDEN_LABEL "1.0.0"
+#endif
 102 RCDATA "resources/garden/emma.png"
 #ifdef GARDENER_PIXEL
-101 ICON "build/garden-idol.ico"
-103 ICON "build/garden-pixel.ico"
+// The first icon group is also the file icon in Explorer.
+101 ICON "build/garden-pixel.ico"
+103 ICON "build/garden-idol.ico"
 104 ICON "build/garden-nymph.ico"
 105 RCDATA "resources/garden/nymph.png"
 205 RCDATA "resources/garden/nymph-profile.png"
@@ -14,13 +21,17 @@
 110 RCDATA "resources/garden/kitty.png"
 111 ICON "build/garden-wilis.ico"
 112 RCDATA "resources/garden/wilis.png"
+113 ICON "build/garden-chuqing.ico"
+114 RCDATA "resources/garden/chuqing.png"
+117 ICON "build/garden-tulip.ico"
+118 RCDATA "resources/garden/tulip.png"
 #else
 101 ICON "build/garden.ico"
 #endif
 1 RT_MANIFEST "resources/garden.manifest"
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION GARDEN_VERSION
+PRODUCTVERSION GARDEN_VERSION
 FILETYPE VFT_APP
 BEGIN
     BLOCK "StringFileInfo"
@@ -31,13 +42,14 @@ BEGIN
             VALUE "FileDescription", "园丁 · 艾玛·伍兹（像素版）"
             VALUE "ProductName", "园丁 · 艾玛·伍兹（像素版）"
             VALUE "OriginalFilename", "GardenerPixel.exe"
+            VALUE "Comments", GARDEN_SHOWCASE
 #else
             VALUE "FileDescription", "园丁 · 艾玛·伍兹"
             VALUE "ProductName", "园丁 · 艾玛·伍兹"
             VALUE "OriginalFilename", "Gardener.exe"
 #endif
-            VALUE "FileVersion", "1.0.0"
-            VALUE "ProductVersion", "1.0.0"
+            VALUE "FileVersion", GARDEN_LABEL
+            VALUE "ProductVersion", GARDEN_LABEL
         END
     END
     BLOCK "VarFileInfo"

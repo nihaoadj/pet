@@ -7,12 +7,12 @@ struct Entry {
 };
 #pragma pack(pop)
 
-template<class Paint> bool icon(const char* filename,Paint paint) {
-    const WORD header[] = {0,1,6};
-    Entry entries[6]{};
+template<class Paint,size_t Count> bool icon(const char* filename,Paint paint,const int (&sizes)[Count]) {
+    const WORD header[] = {0,1,WORD(Count)};
+    Entry entries[Count]{};
     std::vector<BYTE> content;
     int i = 0;
-    for (int n : {16,24,32,48,64,256}) {
+    for (int n : sizes) {
         Bitmap image(n,n,PixelFormat32bppPARGB);
         Graphics g(&image);
         paint(g,n);
@@ -36,5 +36,10 @@ template<class Paint> bool icon(const char* filename,Paint paint) {
     bool ok = std::fwrite(header,sizeof(header),1,file) && std::fwrite(entries,sizeof(entries),1,file)
             && std::fwrite(content.data(),content.size(),1,file);
     return std::fclose(file)==0 && ok;
+}
+
+template<class Paint> bool icon(const char* filename,Paint paint) {
+    constexpr int sizes[]{16,24,32,48,64,256};
+    return icon(filename,paint,sizes);
 }
 

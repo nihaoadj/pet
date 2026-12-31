@@ -43,17 +43,39 @@ void Model::rosette(P center,P normal,float size,unsigned shadow,unsigned light)
     oval(center+z*(size*.86f)-x*(.06f*size),P{.12f,.1f,.1f}*size,light);
 }
 
-void Model::fairy(P center,float size,float beat) {
+void Model::fairy(P center,float size,float beat,float bank) {
     // Orient the silhouettes toward the camera while orbiting in depth.
     Rotation facing=turn;
     facing.s=-facing.s;
-    auto at=[&](float x,float y,float z){return center+facing.yaw({x*size,y*size,z*size});};
+    Rotation banked(bank);
+    auto at=[&](float x,float y,float z){return center+facing.yaw(banked.roll({x*size,y*size,z*size}));};
     float span=19+6*std::sin(beat*9);
     for(float s:{-1.f,1.f}) {
         P root=at(0,-3,-2);
-        leaf(root,at(s*span,-24-3*s,-3),at(s*4,4,0)-center,0xd6ede6);
-        leaf(root,at(s*14,6,-4),at(s*2,-3,0)-center,0xc6ddd9);
-        thread(root,at(s*span,-24-3*s,-3),size*.83f,ivory);
+        if(summerPose.weight>0 && size>.24f) {
+            // Two folded, translucent-looking lobes. The bent tip trails
+            // the root as the companion banks on the way around her bun.
+            float flap=std::sin(beat*11+s*.24f),trail=std::sin(beat*11+s*.24f-.8f);
+            for(int l=0;l<2;++l){
+                P tip=l?at(s*(17-3*flap),7+6*trail,-5):
+                    at(s*(21+6*trail),-27+8*flap-3*s,-7+6*trail);
+                P dir=tip-root;
+                P width=dir.cross(facing.yaw({0,0,1})).normal()*size;
+                P mid=root+dir*.44f+facing.yaw({0,-3*flap,3*size});
+                for(float v:{-1.f,1.f}){
+                    P a=mid+width*(v*(l?3.3f:5.7f)),b=mid+dir*.28f+width*(v*(l?1.1f:2.8f));
+                    facet(root,mid,a,0xc5e4de,.95f+.09f*v);
+                    facet(a,mid,b,0xe2f2e6);
+                    facet(b,mid,tip,ivory);
+                }
+                thread(root,mid,.7f*size,ivory);
+                thread(mid,tip,.57f*size,ivory);
+            }
+        } else {
+            leaf(root,at(s*span,-24-3*s,-3),at(s*4,4,0)-center,0xd6ede6);
+            leaf(root,at(s*14,6,-4),at(s*2,-3,0)-center,0xc6ddd9);
+            thread(root,at(s*span,-24-3*s,-3),size*.83f,ivory);
+        }
         thread(at(0,-3,0),at(s*14,1-4*s,2),size*1.25f,ivory);
     }
     oval(at(0,-10,1),P{5.8f,5.5f,5}*size,ivory);
@@ -219,7 +241,12 @@ template<class Top,class Skirt> void Model::nymphOutfit(Top top,Skirt skirt,cons
     // Three increasingly long tiers. The lowest has a short front and
     // a split, trailing back. Lift only the panel above the forward knee.
     const float wind=g.weight*(g.run?1.f:.36f);
+    const auto& show=summerPose;
+    const summer::SwingDrape drape(show,stageTime);
+    Rotation drag[11];
+    if(show.lag)for(int i=0;i<=10;++i)drag[i]=Rotation(show.lag*i*i*.01f);
     auto panel=[&](int layer,float a,float t,float offset=0.f){
+        if(show.seat==1)return skirt(drape.point(layer,a,t,offset));
         float x=std::sin(a),z=std::cos(a),fold=std::cos(12*a+layer*.9f+t*.42f);
         float back=1-smooth((z+.08f)*1.21f);
         float flutter=std::sin(stageTime*2.6f-3*t+3*a);
@@ -235,11 +262,21 @@ template<class Top,class Skirt> void Model::nymphOutfit(Top top,Skirt skirt,cons
         float y=start+drop*t-(t*t*(.22f*kick+wind*5)+swing*wind*back*(84+8*g.trail));
         float depth=z*rad*.87f+kick*t*t*(layer==0?.3f:.73f)-swing*wind*back*(96+13*g.trail);
         float ripple=swing*back*wind*std::sin(stageTime*4+4*a-6*t);
-        return skirt({95+x*rad+5*ripple,y+9*ripple,depth});
+        // The three tiers flare by different amounts. Keep the waist weld
+        // fixed and let the twist propagate down to the ribbon tips.
+        P p{95+x*rad+5*ripple,y+9*ripple,depth};
+        if(show.flare>0){
+            float k=show.flare*swing;
+            p=p+P{x*50,-34-30*back+6*flutter,z*42-23*back}*k;
+        }
+        if(show.lag)p=pivot+drag[int(t*10+.5f)].yaw(p-pivot);
+        if(show.seat>0)p=summer::lerp(p,drape.point(layer,a,t,offset),show.seat);
+        return skirt(p);
     };
     for(int layer=2;layer>=0;--layer) {
+        const int intervals=show.seat>0 && layer?18:10;
         auto mesh=[&](int i,float x,float z) {
-            float a=std::atan2(x,z),t=i*.1f;
+            float a=std::atan2(x,z),t=intervals==10?i*.1f:float(i)/intervals;
             float fold=std::cos(12*a+layer*.9f+t*.42f);
             float glint=std::max(0.f,std::cos(24*a+layer*1.8f+.6f*t));
             // Mirror the unobstructed pleats around the circumference.
@@ -248,9 +285,14 @@ template<class Top,class Skirt> void Model::nymphOutfit(Top top,Skirt skirt,cons
             float u=120-6*t+along*(18+t*24);
             float v=layer==0?18+46*t:layer==1?39+81*t:64+151*t;
             float light=.63f+.3f*t+.37f*fold+.17f*glint-.13f*x;
+            if(show.seat>0){
+                float ridge=std::max(0.f,std::cos(12*a+.9f*layer+.42f*t-.68f));
+                float under=smooth(1-std::abs(t-(layer==2?.64f:.53f))/.18f);
+                light+=show.seat*(.27f*ridge*ridge-.12f-.32f*under+.08f*std::sin(stageTime*2.6f-3*t+3*a));
+            }
             return Mapped{panel(layer,a,t),texX+u,texY+skirtUV+v,light};
         };
-        surface<72>(11,nymphCloth,mesh,72,true);
+        surface<72>(intervals+1,nymphCloth,mesh,72,true);
         for(int j=0;j<72;++j) {
             float a=tau*j/72;
             P hem=panel(layer,a,1);
@@ -281,12 +323,16 @@ template<class Top,class Skirt> void Model::nymphOutfit(Top top,Skirt skirt,cons
             float sway=std::sin(2.6f*stageTime+.8f*k);
             P p=panel(2,a,.85f,1),q=panel(2,a,1,1);
             P tip=q+(q-p)*(.39f+.21f*std::cos(2.5f*k))+P{5*sway,2,-wind*(12+4*sway)};
+            if(show.seat>0) {
+                float flow=std::sin(stageTime*3+1.42f*k);
+                tip=tip+P{8*sway,10-14*drape.extension+6*flow,5+9*drape.extension+6*sway}*show.seat;
+            }
             P spread=(panel(2,a+.09f,.94f)-panel(2,a-.09f,.94f)).normal();
             Vertex left{},right{};
             for(int i=0;i<=5;++i) {
                 float t=.2f*i;
-                P path=cubic(p,q,q+spread*(1.3f*sway),tip,t);
-                float width=6.8f*(1-t*t);
+                P path=cubic(p,q,q+spread*((1.3f+11*show.seat)*sway),tip,t);
+                float width=(6.8f+show.seat*2.6f)*(1-t*t);
                 auto edge=[&](float s) {
                     float u=91.f+float(k%6)*9+s*4;
                     return project({path+spread*(s*width),texX+u,texY+skirtUV+187+t*32,.91f+.09f*s-.23f*t});
@@ -297,6 +343,36 @@ template<class Top,class Skirt> void Model::nymphOutfit(Top top,Skirt skirt,cons
                     triangle(right,b1,a1,nymphCloth,true);
                 }
                 left=a1;right=b1;
+            }
+        }
+        // Fine overhanging leaves on the two sides of the opening.
+        // Their bases share the knee fold, their tips twist independently.
+        if(layer==2 && show.seat>0)for(float d:{-1.f,1.f})for(int k=0;k<4;++k) {
+            float a=d*(.74f+.36f*k)+.04f;
+            float beat=2.66f*stageTime+1.74f*k+d;
+            float flutter=std::sin(beat);
+            float flow=drape.extension+drape.delay;
+            float weight=show.seat;
+            Vertex prev[3]{};
+            for(int i=0;i<=9;++i) {
+                float u=i/9.f;
+                float stream=u*u;
+                float t=.43f+.53f*u;
+                float angle=a+.09f*std::sin(beat-2.5f*u)*u;
+                float width=.15f*weight*(1-stream);
+                Vertex current[3];
+                for(int j=0;j<3;++j) {
+                    float h=j-1.f;
+                    P p=panel(2,angle+h*width,t,weight*(j==1?5.f:2.f));
+                    p=p+P{d*(9+7*flutter),18-26*flow+7*std::cos(beat-4*u),9+15*flow}
+                        *(stream*weight);
+                    float shine=(j==1?.31f:0)+.14f*std::sin(beat-4*u);
+                    current[j]=project({p,texX+94+12.f*k+6*h,texY+skirtUV+134+86*u,.82f+shine});
+                    if(!i || !j)continue;
+                    triangle(prev[j-1],prev[j],current[j-1],nymphCloth,true);
+                    triangle(prev[j],current[j],current[j-1],nymphCloth,true);
+                }
+                std::copy_n(current,3,prev);
             }
         }
     }
@@ -352,6 +428,7 @@ template<class Top,class Skirt> void Model::nymphOutfit(Top top,Skirt skirt,cons
         // across the face. Measure in view space so both sides agree.
         P gap=turn.yaw(center-pose({0,0,32}));
         center.y+=smooth((80.f-std::abs(gap.x))/36.f)*std::max(0.f,38.f-gap.y);
-        fairy(center,1.03f,stageTime+s);
+        if(summerPose.weight>0)hover[s>0]=center;
+        else fairy(center,1.03f,stageTime+s);
     }
 }

@@ -39,6 +39,7 @@ enum class Page { Menu, Recipe, Saved, Guests };
 struct TrayView {
     // These are snapshots from the coordinator. Only the draft belongs to the editor.
     unsigned available=0,slot=0;
+    int satiety=60,reserved=0;
     int recipe=0;
     std::bitset<125> favorites;
     Food favoriteFood=Food::Strawberry;
@@ -55,6 +56,9 @@ struct TrayView {
     int people() const {return int(std::bitset<8>(participants()).count());}
     bool liked(Food f,int code) const {
         return f==favoriteFood || (f==Food::Cake && code==favoriteRecipe);
+    }
+    MealValue estimate(Food f,int code) const {
+        return mealValue(f,liked(f,code),satiety+reserved);
     }
     int savedRecipe(int row) const {
         int n=offset+row;
@@ -157,7 +161,7 @@ class TrayPainter {
             button(share,shareButton,v.sharing?L"单独投喂":L"一起吃");
         } else {
             text(back,L"‹ 返回",hot==returnButton?honey:light);
-            text({69,5,148,32},v.page==Page::Recipe?L"定制源麦甜":
+            text({69,5,148,32},v.page==Page::Recipe?L"定制蛋糕":
                 v.page==Page::Guests?L"一起吃":L"收藏的配方",light,true,1);
             if(v.page==Page::Recipe)
                 button(share,savedButton,L"收藏夹 "+std::to_wstring(v.favorites.count()),false,v.favorites.none());
@@ -186,17 +190,25 @@ class TrayPainter {
         if(dragging)note=overPet?L"松开就能接住啦":L"拖到园丁身上，松开投喂";
         else if(i>=0 && i<int(Food::Count)){
             const Treat& t=treats[i];
-            note=std::wstring(t.name)+L"  ·  "+std::to_wstring(t.seconds)+L" 秒  ·  饱腹 +"+
-                std::to_wstring(t.gain)+(v.liked(Food(i),v.recipe)?L"  ·  偏爱":L"  ·  普通");
-        } else note=v.sharing?L"先选食物，再勾选一起吃的园丁":L"单击食物，或拖给园丁";
+            const auto value=v.estimate(Food(i),v.recipe);
+            note=std::wstring(t.name)+(v.liked(Food(i),v.recipe)?L" · 偏爱":L"")+
+                L" · 饱腹 +"+std::to_wstring(value.nutrition)+L" · 好感 +"+std::to_wstring(value.affection);
+        } else if(v.sharing)note=L"先选食物，再勾选一起吃的园丁";
+        else if(v.satiety>=100)note=L"吃饱啦，还能一起吃，好感不再增加";
+        else if(v.satiety+v.reserved>=100)note=L"这餐的份量够啦，再喂不加好感";
+        else if(appetite(v.satiety)==Appetite::Hungry)note=L"肚子咕咕叫啦，想吃点小点心。";
+        else note=L"单击食物，或拖给园丁";
         box({14,229,324,37},overPet?honey:pale,overPet?honey:pale,8);
         text({14,229,324,37},note,pine);
     }
     void recipe(){
         icon(g,Food::Cake,float(cakeCenter.x),float(cakeCenter.y),50,v.draft);
-        text({75,45,96,21},v.liked(Food::Cake,v.draft)?L"园丁偏爱":L"千层蛋糕",pine,true);
+        const auto fruit=ingredients[0][ingredient(v.draft,0)];
+        text({75,45,96,21},std::wstring(fruit)+treats[int(Food::Cake)].name,pine,true);
+        if(v.liked(Food::Cake,v.draft))text({153,46,18,18},L"♥",0xffca554d);
         const auto& cake=treats[int(Food::Cake)];
-        text({75,65,99,20},std::to_wstring(cake.seconds)+L" 秒 · 饱腹 +"+std::to_wstring(cake.gain),muted,true,-1);
+        const auto value=v.estimate(Food::Cake,v.draft);
+        text({75,65,99,20},std::to_wstring(cake.seconds)+L" 秒 · 好感 +"+std::to_wstring(value.affection),muted,true,-1);
         button(shuffle,shuffleButton,L"随机搭配");
         button(star,starButton,v.favorites[v.draft]?L"取消收藏":L"收藏配方",v.favorites[v.draft]);
         const wchar_t* layer[]{L"水果",L"奶冻",L"慕斯与脆脆"};
@@ -236,8 +248,12 @@ class TrayPainter {
         text({93,45,230,28},std::wstring(treats[int(v.food)].name)+L"   ·   "+count+L" 人",pine,true,1);
         bool hasOthers=(v.available & ~v.host())!=0;
         std::wstring summary=hasOthers?L"请选择至少一位空闲的同伴":L"现在只有我能接住食物";
-        if(n>1)summary=(v.food==Food::Cake||v.food==Food::Pizza)?
-            L"切 "+count+L" 块，每人 1 块":L"每人 1 份，共 "+count+L" 等份";
+        if(n>1){
+            const auto value=v.estimate(v.food,v.draft);
+            summary=(v.food==Food::Cake||v.food==Food::Pizza)?L"每人 1 块":
+                    (v.food==Food::MilkTea||v.food==Food::Milk)?L"每人 1 小杯":L"每人 1 份";
+            summary+=L" · 整餐好感 +"+std::to_wstring(value.affection);
+        }
         text({93,72,238,25},summary,muted,true);
         for(int i=0;i<8;++i){
             auto r=personRect(i);

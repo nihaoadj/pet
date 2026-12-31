@@ -1,8 +1,10 @@
 # 蛋小黑桌宠
 
-同一套 Windows 框架还提供[园丁 · 艾玛·伍兹桌宠](docs/gardener.md)，包含 3D 版 `Gardener.exe` 和像素版 `GardenerPixel.exe`。右键像素园丁，选择「皮肤」即可换装。选择[异想Hello Kitty](docs/gardener-kitty.mp4)会播放园丁给小伙伴上发条的专属出场。另可预览[宁芙奖](docs/gardener-nymph.mp4)、[偶像系列](docs/gardener-idol.mp4)和[经典园丁](docs/gardener-pixel.mp4)。各版本可独立运行，设置分开保存。
+同一套 Windows 框架还提供[园丁 · 艾玛·伍兹桌宠](docs/gardener.md)，包含 3D 版 `Gardener.exe` 和像素版 `GardenerPixel.exe`。右键像素园丁打开[互动面板](docs/gardener-interaction-pages.png)，选择「换装」切换皮肤。选择[异想Hello Kitty](docs/gardener-kitty.mp4)会播放园丁给小伙伴上发条的专属出场。换上[宁芙奖](docs/gardener.md#宁芙奖)后，在「动作 → 专属」可点播[踏花迎夏](docs/gardener-nymph-entry.mp4)、[花藤秋千](docs/gardener-nymph-swing.mp4)和[花灵守护](docs/gardener-nymph-ward.mp4)。另可预览[偶像系列](docs/gardener-idol.mp4)和[经典园丁](docs/gardener-pixel.mp4)。各版本可独立运行，设置分开保存。
 
-右键像素园丁，选择「添加角色」即可让多位园丁同时出现在桌面上。选择「维丽斯」可观看[蓝花之舞](docs/gardener-wilis.mp4)。单个 EXE 支持最多 8 位角色。
+右键像素园丁，选择底栏「＋角色」即可让多位园丁同时出现在桌面上。选择[郁金香之梦](docs/gardener.md#郁金香之梦)可观看[采露献花](docs/gardener-tulip-entry.mp4)、[摘花动作对照](docs/gardener-tulip-pick.mp4)和[双翼近景](docs/gardener-tulip-wings.mp4)。选择「初晴」可观看[伞下飞花](docs/gardener-chuqing-entry.mp4)，在「动作 → 专属」还能点播[扶帽回眸](docs/gardener-chuqing-breeze.mp4)和[追风拾帽](docs/gardener-chuqing-chase.mp4)。选择「维丽斯」可观看[蓝花之舞](docs/gardener-wilis.mp4)。单个 EXE 支持最多 8 位角色。
+
+右键「专注」可以选择时长。多位园丁共用一个[头顶倒计时](docs/gardener-study-clock.png)，鼠标移到数字上即可展开操作。单击某位园丁可以更换她的学习方式。[专注操作说明](docs/gardener.md#陪伴与专注) · [六种动作预览](docs/gardener-study.mp4) · [画架彩蛋](docs/gardener-easel.mp4)
 
 [素材目录](素材/README.md)按角色、皮肤和用途归档用户提供的图片及视频。程序运行和分发都无需附带这些参考文件。
 

@@ -55,6 +55,41 @@ struct Path {
     }
 };
 
+// Draw after the pixel grid is resolved so the translucent strokes can
+// drift by fractions of a pixel without shimmering or a second timer.
+void sleepMarks(Graphics& g,const Frame& f,float amount,bool fairies=false){
+    if(amount<=0)return;
+    Save save(g);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetPixelOffsetMode(PixelOffsetModeHalf);
+    // Leave the orbit of the Nymph's fairy companions clear.
+    const float base=fairies?(f.restPose==RestPose::Standing?239.f:350.f):
+        f.restPose==RestPose::Desk?438.f:f.restPose==RestPose::Seated?389.f:266.f;
+    const float phase=float(std::fmod(f.pose.time,3.9)/3.9);
+    for(int j=0;j<3;++j){
+        float u=phase+j/3.f;
+        if(u>=1)u-=1;
+        int alpha=int(255*amount*ease(u/.15f)*ease((1-u)/.23f));
+        if(alpha<2)continue;
+        float x=637+70*u+13*std::sin(2*pi*u);
+        float y=base-174*u;
+        float radius=10+12*u;
+        float tilt=.14f*std::sin(2*pi*u-.4f);
+        auto point=[&](float a,float b){
+            return PointF(x+radius*(a-tilt*b),y+radius*(b+tilt*a));
+        };
+        PointF path[]{point(-.85f,-.85f),point(.85f,-.85f),point(-.85f,.85f),point(.85f,.85f)};
+        auto stroke=[&](unsigned rgb,float width){
+            Pen pen(Color((unsigned(alpha)<<24)|rgb),width);
+            pen.SetLineJoin(LineJoinRound);
+            pen.SetStartCap(LineCapRound);pen.SetEndCap(LineCapRound);
+            g.DrawLines(&pen,path,4);
+        };
+        stroke(0x382738,8+radius*.34f);
+        stroke(0xffedb3,3+radius*.22f);
+    }
+}
+
 struct Tile {
     std::unique_ptr<Bitmap> image;
     F left=0,top=0,width=0,height=0;
@@ -114,6 +149,7 @@ void book(Graphics& g) {
     Path(-34,4).l(-16,9).line(g,0x8ac4ac,2);
     Path(-11,27).l(-11,38).l(-18,34).l(-23,37).l(-23,24).fill(g,0xf55a36,2);
 }
+#include "study_art.inl"
 void spark(Graphics& g,F x,F y,F r) {
     if(r<1) return;
     Path(x,y-r).l(x+r*.34f,y-r*.24f).l(x+r*.81f,y).l(x+r*.29f,y+r*.24f)
@@ -138,6 +174,7 @@ void lantern(Graphics& g) {
 }
 struct Painter::Art {
     Model model;
+    float seatOffset=0,asleep=0;
     std::unique_ptr<PixelArt> pixel;
     Tile light,flowers,journal,skin;
     void build(Bitmap& src) {
@@ -230,6 +267,22 @@ void Painter::costume(Costume skin) {
             }();
             if(atlas.empty())return;
             art->model.detailMap=atlas.data();
+        } else if(skin==Costume::Tulip) {
+            static const auto atlas=[&] {
+                auto map=readMap(118,Model::tulipWidth,Model::tulipHeight,L"resources/garden/tulip.png");
+                if(!map.empty())Model::prepareTulipMap(map);
+                return map;
+            }();
+            if(atlas.empty())return;
+            art->model.detailMap=atlas.data();
+        } else if(skin==Costume::Chuqing) {
+            static const auto atlas=[&] {
+                auto map=readMap(114,Model::qingWidth,Model::qingHeight,L"resources/garden/chuqing.png");
+                if(!map.empty())Model::prepareQingMap(map);
+                return map;
+            }();
+            if(atlas.empty())return;
+            art->model.detailMap=atlas.data();
         } else if(skin==Costume::Wilis) {
             static const auto atlas=[&] {
                 auto map=readMap(112,Model::wilisWidth,Model::wilisHeight,L"resources/garden/wilis.png");
@@ -269,12 +322,17 @@ void Painter::costume(Costume skin) {
     art->pixel->skin=skin;
 }
 
+float Painter::studyTop() const {return (49+art->seatOffset)/canvas;}
 int Painter::contact(float x,float y) const {
     return custom()?-1:art->model.contact(x,y);
 }
 
 void Painter::draw(Graphics& g,const Frame& f,unsigned* dib) {
-    if(!art->pixel || custom()) {scene(g,f,dib);return;}
+    if(!art->pixel || custom()) {
+        scene(g,f,dib);
+        if(!custom())sleepMarks(g,f,art->asleep);
+        return;
+    }
     auto& style=*art->pixel;
     F v[6]{};
     int width=0;
@@ -287,7 +345,8 @@ void Painter::draw(Graphics& g,const Frame& f,unsigned* dib) {
         width=std::max(1,int(std::round(canvas*std::hypot(v[0],v[1]))));
         // Exported pixel-art sheets use integer magnification. The 378 px
         // motion reel follows the same sampling as the desktop.
-        if(!dib && width>672 && style.skin!=Costume::Wilis)width=0;
+        if(!dib && width>672 && style.skin!=Costume::Wilis && style.skin!=Costume::Chuqing &&
+           style.skin!=Costume::Tulip)width=0;
     }
     style.begin(width);
     const int n=style.resolution();
@@ -312,6 +371,9 @@ void Painter::draw(Graphics& g,const Frame& f,unsigned* dib) {
         g.SetPixelOffsetMode(PixelOffsetModeHalf);
         g.DrawImage(&img,0,0,canvas,canvas);
     }
+    // Raw sprite exports retain binary alpha. Compose the floating
+    // sleep cue only for the live window and presentation surfaces.
+    if(f.live || !dib)sleepMarks(g,f,art->asleep,style.skin==Costume::Nymph);
 }
 
 void Painter::scene(Graphics& g,const Frame& f,unsigned* dib) {
@@ -323,6 +385,8 @@ void Painter::scene(Graphics& g,const Frame& f,unsigned* dib) {
     F v[6]{};m.GetElements(v);
     F scale=std::hypot(v[0],v[1]);
     const Rig r=solve(f);
+    art->seatOffset=r.lowering;
+    art->asleep=r.nap.asleep;
     const auto s=f.scene;
     const F a=F(std::fmod(f.pose.age,7200.)), k=r.amount;
     if(custom()) {
@@ -330,11 +394,12 @@ void Painter::scene(Graphics& g,const Frame& f,unsigned* dib) {
         art->skin.draw(g,490,950+(r.belt.y-453)*.2f,r.tilt*.22f);
         return;
     }
+    art->model.live=art->pixel && f.live;
     art->model.draw(g,r,f,scale*canvas,dib,{v[4],v[5]},art->pixel.get());
     if(k<.02f) return;
     if(art->pixel && (s==Scene::Read || s==Scene::Gift || s==Scene::Lantern ||
                       s==Scene::Kiss || s==Scene::Sparkler || s==Scene::Cheer)) {
-        art->pixel->props=true;
+        art->pixel->props=true;art->pixel->desk=s==Scene::Read;
         art->pixel->result=art->pixel->source;
     }
     g.TranslateTransform(85,0);
@@ -349,13 +414,7 @@ void Painter::scene(Graphics& g,const Frame& f,unsigned* dib) {
     } else if(s==Scene::Read || s==Scene::Gift) {
         V center=mix(tip,art->model.grip[1],.5f);
         if(s==Scene::Read) {
-            art->journal.draw(g,center.x,center.y,2*r.breath,1.8f*k,1.8f*k);
-            F turn=unit((std::fmod(a,2.4f)-1.35f)/.72f);
-            if(turn>0 && turn<1) {
-                F x=center.x+std::cos(pi*turn)*68;
-                Path(center.x,center.y-12).l(x,center.y-34-20*pulse(turn))
-                    .l(x,center.y+27-20*pulse(turn)).l(center.x,center.y+44).fill(g,cream,2,bark);
-            }
+            studyProp(g,r.desk,art->model.deskOrigin,art->journal);
         } else {
             bool gathered=art->pixel && art->pixel->skin!=Costume::Idol;
             art->flowers.draw(g,center.x,center.y+(gathered?-12*k:21),-6,1.66f*k,1.66f*k);

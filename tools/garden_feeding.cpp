@@ -29,20 +29,20 @@ void pose(Graphics& g,Painter& artist,Frame f,int x,int y,int size) {
     g.Restore(saved);
 }
 bool check(Painter& artist) {
-    constexpr int width=224*int(std::size(treats)),height=1360;
+    constexpr int width=224*int(std::size(treats)),height=272*costumeCount;
     Bitmap sheet(width,height,PixelFormat32bppPARGB);
     {
         Graphics g(&sheet);
         g.Clear(Color(0xfff3f1e1));
-        for(int i=0;i<5;++i) {
-            artist.costume(Costume(i));
+        for(int i=0;i<costumeCount;++i) {
+            artist.costume(costumes[i]);
             for(int j=0;j<int(std::size(treats));++j) {
                 int x=224*j,y=272*i;
                 GraphicsState saved=g.Save();
                 g.SetClip(Rect(x,y,224,272));
                 SolidBrush bg(Color(i%2?0xff305654:0xfff3f1e1));
                 g.FillRectangle(&bg,x,y,224,272);
-                const float time=float(feeding::duration(Food(j)))*(.16f+.17f*i);
+                const float time=float(feeding::duration(Food(j)))*(.16f+.70f*i/(costumeCount-1));
                 pose(g,artist,serving(time,Food(j)),x+112,y,480);
                 g.Restore(saved);
             }
@@ -96,7 +96,7 @@ bool traySheet(){
     return picture.Save(L"build/tray.png",&png)==Ok;
 }
 bool sheet(Painter& artist) {
-    const int w=1280,h=800;
+    const int w=184*costumeCount,h=800;
     Bitmap picture(w,h,PixelFormat32bppPARGB);
     {
         Graphics g(&picture);
@@ -108,14 +108,15 @@ bool sheet(Painter& artist) {
         menu.favorites.set(47);
         panelAt(g,w/2,24,menu,-1);
         menu.page=feeding::Page::Guests;
-        menu.available=31;menu.guests=7;
-        menu.names={L"经典园丁",L"偶像园丁",L"宁芙奖园丁",L"异想Hello Kitty",L"维丽斯"};
+        menu.available=(1u<<costumeCount)-1;menu.guests=7;
+        menu.names={L"经典园丁",L"偶像园丁",L"宁芙奖园丁",L"异想Hello Kitty",L"维丽斯",L"初晴",L"郁金香之梦"};
         panelAt(g,w-224,24,menu,-1);
-        constexpr Food menuItems[]{Food::Strawberry,Food::Milk,Food::Cake,Food::Chicken,Food::Pizza};
-        constexpr float times[]{1.25f,1.43f,2.01f,1.35f,1.99f};
-        for(int i=0;i<5;++i) {
-            artist.costume(Costume(i));
-            int x=140+250*i;
+        constexpr Food menuItems[]{Food::MilkTea,Food::Chicken,Food::Cake,Food::Milk,Food::Pizza,Food::Cookie,Food::IceCream};
+        constexpr float times[]{2.1f,1.52f,2.01f,1.5f,1.99f,1.62f,1.25f};
+        static_assert(std::size(times)==costumeCount && std::size(menuItems)==costumeCount);
+        for(int i=0;i<costumeCount;++i) {
+            artist.costume(costumes[i]);
+            int x=(2*i+1)*w/(2*costumeCount);
             shadow(g,x,760);
             auto f=serving(times[i],menuItems[i]);
             f.serving.recipe=menu.draft;
@@ -124,12 +125,133 @@ bool sheet(Painter& artist) {
     }
     return picture.Save(L"build/gardener-feeding.png",&png)==Ok;
 }
+constexpr int cakeRecipes[]{0,32,63,91,124};
+bool cakes(Painter& artist){
+    // Keep the same five recipes, crop and clock across art revisions.
+    constexpr int w=200,h=486;
+    Bitmap sheet(w*5,h,PixelFormat32bppPARGB);
+    {
+        Graphics g(&sheet);
+        background(g,w*5,h);
+        SolidBrush paper(Color(0xfffff2d9)),ink(Color(0xff234e42));
+        g.FillRectangle(&paper,0,0,w*5,194);
+        Font font(L"Microsoft YaHei UI",17,FontStyleBold,UnitPixel);
+        StringFormat centered;
+        centered.SetAlignment(StringAlignmentCenter);
+        for(int i=0;i<5;++i){
+            const int recipe=cakeRecipes[i],x=i*w+w/2;
+            feeding::icon(g,Food::Cake,float(x),82,144,recipe);
+            std::wstring label=std::wstring(ingredients[0][i])+treats[int(Food::Cake)].name;
+            g.DrawString(label.c_str(),-1,&font,PointF(float(x),155),&centered,&ink);
+            auto state=g.Save();
+            g.SetClip(Rect(i*w,194,w,h-194));
+            artist.costume(costumes[i]);
+            auto f=serving(i%2?2.56f:1.85f,Food::Cake);
+            f.serving.recipe=recipe;
+            pose(g,artist,f,x,157,482);
+            g.Restore(state);
+        }
+    }
+    return sheet.Save(L"build/gardener-cakes.png",&png)==Ok;
+}
+enum class Preview { Snacks, Sharing, CakeReel };
+bool snacks(Painter& artist,Preview preview) {
+    constexpr Food items[]{Food::Milk,Food::MilkTea,Food::Chicken,Food::IceCream};
+    constexpr Costume outfits[]{Costume::Kitty,Costume::Classic,Costume::Idol,Costume::Nymph};
+    if(preview==Preview::Snacks){
+        Bitmap still(960,336,PixelFormat32bppPARGB);
+        {
+            Graphics g(&still);background(g,960,336);
+            for(int i=0;i<4;++i){
+                artist.costume(outfits[i]);
+                pose(g,artist,serving(i==1?2.8f:i==3?1.1f:1.54f,items[i]),120+240*i,-7,636);
+            }
+        }
+        return still.Save(L"build/gardener-snacks.png",&png)==Ok;
+    }
+    constexpr int w=768,h=432;
+    std::vector<unsigned> pixels(w*h);
+    Bitmap picture(w,h,w*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(pixels.data()));
+    _setmode(_fileno(stdout),_O_BINARY);
+    const bool dessert=preview==Preview::CakeReel;
+    for(int scene=0;scene<4;++scene)for(int frame=0;frame<240;++frame){
+        const bool group=scene==2 || (!dessert && scene==3);
+        const bool finish=dessert && scene==3;
+        const int n=group?3:2;
+        {
+            Graphics g(&picture);background(g,w,h);
+            for(int i=0;i<n;++i){
+                const int id=group?i:finish?3*i:scene*2+i;
+                artist.costume(dessert?costumes[id]:outfits[id]);
+                const Food food=dessert?Food::Cake:group?(scene==2?Food::IceCream:Food::Pizza):items[id];
+                const float start=finish?float(feeding::duration(food))-4:0;
+                auto f=serving(start+frame/60.f,food);
+                if(dessert)f.serving.recipe=cakeRecipes[group?4:finish?id+1:id];
+                if(group){
+                    f.serving.people=3;f.serving.index=i==1?0:i==0?1:2;
+                    f.serving.leftGuests=2;
+                    if(f.serving.index)f.serving.lead=f.serving.nearby.value=0;
+                }
+                // Keep the plate in view as the seated pose lowers both hands.
+                const int y=dessert?-25:group?10:-14;
+                const int size=dessert?(group?646:676):group?666:814;
+                pose(g,artist,f,w/2+(2*i+1-n)*(group?119:175),y,size);
+            }
+        }
+        if(fwrite(pixels.data(),4,pixels.size(),stdout)!=pixels.size())return false;
+    }
+    return true;
+}
 void pointer(Graphics& g,float x,float y) {
     auto saved=g.Save();g.TranslateTransform(x,y);
     Point points[]{{0,0},{1,30},{9,23},{15,36},{21,33},{15,20},{26,19}};
     SolidBrush fill(Color(0xffffffff));Pen pen(Color(0xff1e3441),2);
     g.FillPolygon(&fill,points,7);g.DrawPolygon(&pen,points,7);
     g.Restore(saved);
+}
+// Exercise the same joint history used by the live desktop. Three cuts,
+// each sampled at real speed, with no time compression within a shot.
+bool companionReel(Painter& artist) {
+    constexpr int w=480,h=400,n=382;
+    std::vector<unsigned> pixels(w*h);
+    Bitmap video(w,h,w*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(pixels.data()));
+    _setmode(_fileno(stdout),_O_BINARY);
+    for(auto skin:{Costume::Classic,Costume::Nymph,Costume::Idol}){
+        artist.costume(skin);
+        Garden app(941);
+        app.pet.roam=false;
+        auto& s=app.serving;
+        const bool read=skin==Costume::Idol,eat=skin==Costume::Classic;
+        double pause=0;
+        for(int i=0;i<(eat?468:324);++i){
+            if(i==12){
+                if(read){app.focused=true;app.play(Scene::Read);}
+                else if(eat){
+                    app.offer();app.select(Food::Cake);s.recipe=47;s.people=3;
+                }else{
+                    s.food=Food::Cake;s.recipe=47;app.play(Scene::Present);
+                }
+            }
+            if(eat && i==54)app.feed(.5f,.43f,.115f,true);
+            if(eat && i==225){pause=app.pet.pose.age;app.play(Scene::Nod);}
+            if(eat && pause>0 && app.scene==Scene::Idle){
+                s.resumeAge=float(pause);app.play(Scene::Eat);app.pet.pose.age=pause;pause=0;
+            }
+            if(!eat && i==138){
+                app.focused=false;
+                app.play(read?Scene::Stretch:Scene::Accept);
+            }
+            app.tick(1./60,{0,0,w,h},n,0,0);
+            auto frame=app.frame();frame.live=true;
+            {
+                Graphics g(&video);
+                background(g,w,h);shadow(g,w/2,376);
+                pose(g,artist,frame,w/2,10,n);
+            }
+            if(fwrite(pixels.data(),4,pixels.size(),stdout)!=pixels.size())return false;
+        }
+    }
+    return true;
 }
 bool reel(Painter& artist,bool proofs) {
     constexpr int w=800,h=800,n=500,top=290;
@@ -193,6 +315,11 @@ int main(int argc,char** argv){
     else {
         Painter artist(L"resources/garden/emma.png");artist.pixelStyle(true);
         ok=artist.ready() && (argc==1?sheet(artist):
+            std::strcmp(argv[1],"cakes")==0?cakes(artist):
+            std::strcmp(argv[1],"snacks")==0?snacks(artist,Preview::Snacks):
+            std::strcmp(argv[1],"sharing")==0?snacks(artist,Preview::Sharing):
+            std::strcmp(argv[1],"cake-reel")==0?snacks(artist,Preview::CakeReel):
+            std::strcmp(argv[1],"companion")==0?companionReel(artist):
             std::strcmp(argv[1],"check")==0?check(artist):reel(artist,std::strcmp(argv[1],"proofs")==0));
     }
     GdiplusShutdown(token);

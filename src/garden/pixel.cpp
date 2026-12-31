@@ -39,15 +39,17 @@ void PixelArt::begin(int width) {
     displaySize=width?width:2*size;
     // Preserve the small-size downsampling ratio across costumes.
     int factor=(320+displaySize-1)/displaySize;
-    // Preserve the two inlaid hearts and pearl rims in large Wilis
+    // Preserve inlaid hearts, pearl rims and the woven hat in large
     // previews. The desktop-size grid and its allocation stay unchanged.
-    int limit=skin==Costume::Wilis?1200:skin==Costume::Kitty?816:672;
+    int limit=skin==Costume::Tulip?1800:
+              skin==Costume::Wilis || skin==Costume::Chuqing?1200:skin==Costume::Kitty?816:672;
     grid=std::min(limit,displaySize*factor);
     source.resize(grid*grid);
     result.resize(source.size());
     samples.assign(source.size(),None);
     current=None;
-    props=false;
+    props=desk=false;
+    translucent=skin==Costume::Tulip;
 }
 
 // Keep facial colour and embroidery at the full raster resolution.
@@ -56,6 +58,10 @@ void PixelArt::finish() {
     for(int y=0;y<n;++y)for(int x=0;x<n;++x) {
         int i=y*n+x;
         unsigned c=source[i],a=c>>24;
+        if(translucent && a && (a<255 || samples[i]==Filigree)) {
+            result[i]=c;
+            continue;
+        }
         if(a<96) {
             bool border=x && x+1<n && y && y+1<n &&
                 ((source[i-1]|source[i+1]|source[i-n]|source[i+n])>>24)>=128;
@@ -67,7 +73,11 @@ void PixelArt::finish() {
                 border=solid(i-1)||solid(i+1)||solid(i-n)||solid(i+n);
                 // A warm contour along exposed skin keeps the jaw from
                 // merging with the dark microphone cable and ringlets.
-                if(skin==Costume::Nymph) {
+                if(skin==Costume::Tulip) {
+                    contour=0xff493243;
+                    if(samples[i-1]==Jaw || samples[i+1]==Jaw || samples[i-n]==Jaw || samples[i+n]==Jaw)
+                        contour=0xffac6c59;
+                } else if(skin==Costume::Nymph) {
                     auto skinEdge=[&](int j){return samples[j]==Jaw || samples[j]==Neck;};
                     int adjacent=skinEdge(i-1)+skinEdge(i+1)+skinEdge(i-n)+skinEdge(i+n);
                     if(adjacent)contour=adjacent>1?0xffa86859:0xffbc806a;
@@ -81,8 +91,9 @@ void PixelArt::finish() {
         // Keep the fingers in front of the prop, with the palm behind
         // it. The pre-prop colour is already in the output buffer.
         if(props && p==Grip && result[i])continue;
-        if(!p || (props && c!=result[i]))p=Effect;
-        if(skin==Costume::Kitty && (p==Face || p==Hair || p==Hat || p==Stage || p==Jaw) &&
+        if(desk && c!=result[i])p=Stage;
+        else if(!p || (props && c!=result[i]))p=Effect;
+        if((skin==Costume::Kitty || skin==Costume::Tulip) && (p==Face || p==Hair || p==Hat || p==Stage || p==Jaw) &&
            x && y && x+1<n && y+1<n) {
             // Restore fine woven edges before reduction. Never mix a
             // transparent neighbour or an adjacent material into skin.
@@ -97,7 +108,8 @@ void PixelArt::finish() {
                 c=boost(16)|boost(8)|boost(0);
             }
         }
-        if(p==Face || p==Jaw || p==Neck || p==Grip || ((skin==Costume::Classic || skin==Costume::Kitty || skin==Costume::Wilis) && p!=Effect)){
+        if(p==Face || p==Jaw || p==Neck || p==Grip || p==Furniture ||
+           ((skin==Costume::Classic || skin==Costume::Kitty || skin==Costume::Wilis || skin==Costume::Chuqing || skin==Costume::Tulip) && p!=Effect)){
             result[i]=c|0xff000000;
             continue;
         }
@@ -113,6 +125,21 @@ void PixelArt::blit(unsigned* dst,int width) const {
         return;
     }
     if(width<grid) {
+        // The mist and spirit feathers use premultiplied coverage. Preserve
+        // their alpha when reducing the desktop's supersampled image.
+        if(translucent && grid%width==0) {
+            int k=grid/width;
+            for(int y=0;y<width;++y)for(int x=0;x<width;++x){
+                unsigned r=0,g=0,b=0,a=0;
+                for(int j=0;j<k;++j)for(int i=0;i<k;++i){
+                    unsigned c=result[(k*y+j)*grid+k*x+i];
+                    a+=c>>24;r+=(c>>16)&255;g+=(c>>8)&255;b+=c&255;
+                }
+                int n=k*k;
+                dst[y*width+x]=(a/n<<24)|(r/n<<16)|(g/n<<8)|(b/n);
+            }
+            return;
+        }
         if(grid==2*width) {
             // Exact 2x reduction, with the fractional path's 3/8 coverage.
             for(int y=0;y<width;++y)for(int x=0;x<width;++x) {

@@ -3,23 +3,32 @@
 #include "../pet.h"
 #include "../layer.h"
 #include <ctime>
+#include <optional>
 
 namespace garden::companion {
 inline const wchar_t* outfit(int i){
-    constexpr const wchar_t* names[]{L"经典",L"偶像",L"宁芙",L"凯蒂",L"维丽斯"};
-    return names[i];
+    if(int(costumeFrom(i))!=i)return L"旧装扮";
+    constexpr const wchar_t* names[]{L"经典",L"偶像",L"宁芙",L"凯蒂",L"维丽斯",L"初晴",L"郁金香"};
+    static_assert(std::size(names)==costumeCount);
+    return names[costumeIndex(i)];
 }
 inline std::wstring itemName(const Entry& e){
+    if(e.detail==int(Food::MilkTea) && e.recipe!=milkTeaRecipe)return L"糖果";
     if(e.detail!=int(Food::Cake))return treats[e.detail].name;
-    return std::wstring(ingredients[0][ingredient(e.recipe,0)])+L"源麦甜";
+    return std::wstring(ingredients[0][ingredient(e.recipe,0)])+treats[int(Food::Cake)].name;
 }
 inline std::wstring memory(const Entry& e){
     switch(e.kind){
-    case Kind::Meal:return (e.costumes.size()>1?L"我们一起分了":L"你喂我吃了")+itemName(e);
+    case Kind::Meal:{
+        const bool drink=e.detail==int(Food::Milk) ||
+                         (e.detail==int(Food::MilkTea) && e.recipe==milkTeaRecipe);
+        if(drink)return (e.costumes.size()>1?L"我们一起喝了":L"你给我喝了")+itemName(e);
+        return (e.costumes.size()>1?L"我们一起分了":L"你喂我吃了")+itemName(e);
+    }
     case Kind::Gift:return L"你接过了我送的"+itemName(e);
     case Kind::ReunionGift:return L"重逢那天，我把"+itemName(e)+L"递给了你";
     case Kind::Touch:return e.detail==0?L"你摸了摸我的头":e.detail==1?L"你轻轻碰了碰我的脸":L"我们牵了一会儿手";
-    case Kind::Focus:return L"陪你安静读了 25 分钟书";
+    case Kind::Focus:return L"和你一起专注了 "+std::to_wstring(e.detail?e.detail:25)+L" 分钟";
     case Kind::Reunion:return L"好久不见，今天又见到你了";
     case Kind::Social:return e.detail==int(Act::Dance)?L"我们一起跳了支舞":e.detail==int(Act::Share)?L"我们分了一颗草莓":L"我们隔着花园招了招手";
     case Kind::Care:return e.detail==int(Act::Water)?L"给你递了一杯水":e.detail==int(Act::Night)?L"和你道了晚安":L"给你带了一束花";
@@ -35,21 +44,53 @@ inline std::wstring dateLabel(int day){
     _gmtime64_s(&d,&t);
     return std::to_wstring(d.tm_year+1900)+L" 年 "+std::to_wstring(d.tm_mon+1)+L" 月 "+std::to_wstring(d.tm_mday)+L" 日";
 }
+constexpr int summaryHeight=54;
 struct Page {
     int date=0,row=0;
-    bool expanded=false;
-    void next(const State& s,int today,int dir){
-        if(!date)date=today;
-        int dst=dir>0?today:0;
+
+    std::optional<Entry> detail;
+    static constexpr int capacity=3;
+    int adjacent(const State& s,int today,int dir)const{
+        int from=date?date:today;
+        int dst=dir>0 && from<today?today:0;
         for(auto& d:s.days){
-            if(dir>0 && d.day>date)dst=std::min(dst,d.day);
-            if(dir<0 && d.day<date)dst=std::max(dst,d.day);
+            if(dir>0 && d.day>from && d.day<=today)dst=std::min(dst,d.day);
+            if(dir<0 && d.day<from)dst=std::max(dst,d.day);
         }
-        if(dst && dst!=date){date=dst;row=0;}
+        return dst;
+    }
+    void next(const State& s,int today,int dir){
+        if(int dst=adjacent(s,today,dir)){date=dst;row=0;}
     }
     const Day* current(const State& s,int today) const {
         for(auto& d:s.days)if(d.day==(date?date:today))return &d;
         return nullptr;
+    }
+    void turn(const State& s,int today,int dir){
+        auto d=current(s,today);
+        int last=d && !d->entries.empty()?(int(d->entries.size())-1)/capacity*capacity:0;
+        row=std::clamp(row+dir*capacity,0,last);
+    }
+    void select(const State& s,int today,int x,int y){
+        if(y<38){
+            if(x>=166 && x<232)detail.reset();
+            return;
+        }
+        if(detail)return;
+        y-=summaryHeight;
+        if(y<38)return;
+        if(y<74){
+            if(x<53 || x>=215)next(s,today,x<53?-1:1);
+        }else if(y<230){
+            auto d=current(s,today);
+            int index=row+(y-74)/52;
+            if(d && index<int(d->entries.size()) && x>=12 && x<256 && (y-74)%52<48){
+                // Pin the selected facts while new entries arrive at the front.
+                detail=d->entries[index];
+                if(!date)date=today;
+            }
+        }else if(x<84 || x>=184)turn(s,today,x<84?-1:1);
+        else *this={};
     }
 };
 class Journal:private Layer {
@@ -59,7 +100,8 @@ class Journal:private Layer {
     Page page;
     std::shared_ptr<const State> state;
     int today=0;
-    static constexpr int width=390,height=448;
+    int wheel=0;
+    unsigned turns=0;
     static LRESULT CALLBACK route(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
         auto self=reinterpret_cast<Journal*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
         if(msg==WM_NCCREATE){
@@ -69,24 +111,33 @@ class Journal:private Layer {
         if(msg==WM_MOUSEACTIVATE)return MA_NOACTIVATE;
         if(self && self->state){
             if(msg==WM_LBUTTONUP){self->click(int(short(LOWORD(l))/self->scale),int(short(HIWORD(l))/self->scale));return 0;}
+            if(msg==WM_MOUSEWHEEL && !self->page.detail){
+                self->wheel+=GET_WHEEL_DELTA_WPARAM(w);
+                int steps=self->wheel/WHEEL_DELTA;
+                self->wheel%=WHEEL_DELTA;
+                if(steps){
+                    int old=self->page.row;
+                    self->page.turn(*self->state,self->today,-steps);
+                    if(old!=self->page.row){++self->turns;self->redraw();}
+                }
+                return 0;
+            }
             if(msg==WM_RBUTTONUP || msg==WM_CLOSE){self->close();return 0;}
         }
         if(self && msg==WM_NCDESTROY)self->window=nullptr;
         return DefWindowProcW(hwnd,msg,w,l);
     }
     void click(int x,int y){
-        if(x>=345 && y<48){close();return;}
-        if(y>=52 && y<104){
-            if(state->level.size()>11)MessageBoxW(window,state->level.c_str(),L"好感等级",MB_OK);
-        }else if(y>=128 && y<188){
-            page.expanded=!page.expanded;
-        }else if(y>=189 && y<=224){
-            page.next(*state,today,x<108?-1:1);
-        }else if(y>=395){
-            if(x<130)page.row-=3;
-            else if(x>260)page.row+=3;
-            else page={};
-        }
+        if(x>=232 && y<38){close();return;}
+        if(!page.detail && y>=42 && y<72 && state->level.size()>6)
+            MessageBoxW(window,state->level.c_str(),L"好感等级",MB_OK);
+        wheel=0;
+        auto old=page.date? page.date:today;
+        int row=page.row;
+        bool detail=page.detail.has_value();
+        page.select(*state,today,x,y);
+        if(old!=(page.date?page.date:today) || row!=page.row ||
+           detail!=page.detail.has_value())++turns;
         redraw();
     }
     void redraw(){
@@ -95,15 +146,22 @@ class Journal:private Layer {
         present(window,pos,255);
     }
 public:
+    static constexpr int width=268,height=268+summaryHeight;
+    unsigned pageTurns()const{return turns;}
     ~Journal(){if(window)DestroyWindow(window);}
     bool visible() const {return window && bool(state);}
     void close(){
         if(window)ShowWindow(window,SW_HIDE);
-        reset();state.reset();
+        reset();state.reset();page={};wheel=0;
     }
-    void update(std::shared_ptr<const State> next,int day){
+    uint64_t revision=0;
+    void update(std::shared_ptr<const State> next,int day,uint64_t generation=0){
+        if(revision!=generation){revision=generation;page={};wheel=0;}
         if(!visible() || (next==state && day==today))return;
-        state=std::move(next);today=day;redraw();
+        if(day!=today && !page.date)page.row=0;
+        state=std::move(next);today=day;
+        if(!page.detail && page.date && page.date!=day && !page.current(*state,today))page={};
+        redraw();
     }
     void open(HWND owner,std::shared_ptr<const State> next,int day,const Area& area,int x,int y){
         if(visible()){close();return;}
@@ -149,51 +207,94 @@ public:
             }
             box(x-unit,y-unit,2*unit,2*unit,gold);
         };
-        box(6,0,378,448,ink);box(0,6,390,436,ink);
-        box(3,45,384,395,paper);box(7,440,376,5,paper);
-        flower(26,23,4,paper);text(48,10,156,L"艾玛的陪伴日记",white,1);
-        text(211,11,133,L"相伴第 "+to_wstring(std::max(1,today-s.firstDay+1))+L" 天",gold,0,true);
-        text(346,10,36,L"×",paper,1,true);
-        text(21,54,206,L"好感   Lv. "+s.level,ink,1);
-        text(222,55,153,L"再攒 "+to_wstring(100-s.xp)+L" 点开花",muted,0,true);
-        box(23,85,314,10,0xffeadfca);box(23,85,314*s.xp/100,10,0xffe28c76);
-        flower(355,89,3,0xffd56963);
-        text(21,103,93,L"饱腹  "+to_wstring(s.satiety));
-        for(int i=0;i<10;++i){box(114+i*26,111,21,9,0xffe5e5d2);box(114+i*26,111,21*std::clamp(s.satiety-i*10,0,10)/10,9,leaf);}
-        box(16,136,358,45,0xffe3eddc);
-        text(24,137,342,L"偏爱  "+std::wstring(treats[int(s.favored)].name)+L"  ·  "+ingredients[0][ingredient(s.favoredRecipe,0)]+L"源麦甜",ink);
-        text(24,156,342,pg.expanded?flavor(s.favoredRecipe):L"投喂 "+to_wstring(s.totalMeals)+L" 份    陪读 "+to_wstring(s.totalFocus)+L" 次    轻触 "+to_wstring(s.totalTouches)+L" 次    查看配方 ›",muted,-1);
-        text(16,193,93,L"‹  前一天",leaf,0,true);
-        text(100,193,190,dateLabel(pg.date?pg.date:today),ink,0,true);
-        text(285,193,90,L"后一天  ›",leaf,0,true);
+        constexpr ARGB faint=0xff9baa98,peach=0xffe78768,sage=0xffe4efd9;
+        auto pill=[&](int x,int y,int w,int h,ARGB color){
+            box(x+3,y,w-6,h,color);box(x,y+3,w,h-6,color);
+        };
+        auto arrow=[&](int x,int y,int dir,ARGB color){
+            for(int i=-3;i<=3;++i)box(x-dir*2*std::abs(i),y+i*2,3,2,color);
+        };
+        box(6,0,width-12,height,ink);box(0,6,width,height-12,ink);
+        box(3,38,width-6,height-46,paper);box(8,height-8,width-16,5,paper);
+        flower(19,19,3,paper);
+        text(34,6,135,pg.detail?L"这段回忆":L"艾玛的陪伴日记",white,1);
+        if(pg.detail)pill(172,7,54,24,0xff38695b);
+        if(pg.detail)text(172,7,54,L"返回",0xffffdf97,0,true);
+        text(231,6,32,L"×",paper,1,true);
+
+        // Keep the essentials on every diary page, including individual memories.
+        box(3,38,262,summaryHeight,sage);
+        text(12,41,118,L"Lv. "+s.level,ink,0);
+        auto days=to_wstring(std::max(1,today-s.firstDay+1));
+        const int badgeWidth=12+10*int(days.size()),badgeX=203-badgeWidth/2;
+        text(badgeX-47,42,45,L"相伴第",muted,-1,true);
+        pill(badgeX,41,badgeWidth,23,0xffffdc86);
+        text(badgeX,40,badgeWidth,days,ink,1,true);
+        text(badgeX+badgeWidth+1,42,18,L"天",muted,-1,true);
+        auto gauge=[&](int x,const wchar_t* label,int value,ARGB color){
+            text(x,63,53,std::wstring(label)+L" "+to_wstring(value),ink,-1);
+            box(x+55,72,59,7,0xffcbdac3);
+            if(value>0)box(x+55,72,std::max(1,59*value/100),7,color);
+        };
+        gauge(12,L"好感",s.xp,0xffdf7d70);
+        gauge(139,L"饱腹",s.satiety,0xffe6a038);
+        auto original=g.Save();
+        g.TranslateTransform(0,float(summaryHeight));
+        text(43,44,182,dateLabel(pg.date?pg.date:today),ink,0,true);
+        auto cake=[](const Entry& e){
+            return (e.kind==Kind::Meal || e.kind==Kind::Gift || e.kind==Kind::ReunionGift)
+                && e.detail==int(Food::Cake);
+        };
+        auto who=[](const Entry& e,size_t start,size_t end){
+            std::wstring label;
+            for(size_t i=start;i<std::min(end,e.costumes.size());++i){
+                if(i>start)label+=L"、";
+                label+=outfit(e.costumes[i]);
+            }
+            return label;
+        };
+        if(pg.detail){
+            auto& e=*pg.detail;
+            pill(12,75,244,173,white);
+            flower(134,93,3,peach);
+            text(14,112,240,memory(e),ink,0,true);
+            if(cake(e))text(14,139,240,flavor(e.recipe),muted,-1,true);
+            text(14,166,240,who(e,0,4),leaf,-1,true);
+            text(14,186,240,who(e,4,8),leaf,-1,true);
+            if(e.count>1)text(14,213,240,L"共 "+to_wstring(e.count)+L" 次",muted,-1,true);
+            g.Restore(original);
+            return;
+        }
+        arrow(21,55,-1,pg.adjacent(s,today,-1)?leaf:faint);
+        arrow(244,55,1,pg.adjacent(s,today,1)?leaf:faint);
         auto d=pg.current(s,today);
         int n=d?int(d->entries.size()):0;
-        pg.row=std::clamp(pg.row,0,n?(n-1)/3*3:0);
+        pg.turn(s,today,0);
         if(!n){
-            flower(195,268,6,0xffdf8b7c);
-            text(20,302,350,L"这页还空着呢。",ink,1,true);
-            text(20,331,350,L"摸摸我的头，或是选颗草莓喂我吧。",muted,0,true);
+            flower(134,114,5,peach);
+            text(12,145,244,L"这页还空着呢。",ink,1,true);
+            text(9,173,250,L"摸摸我的头，或是选颗草莓喂我吧。",muted,0,true);
         }
-        for(int j=0;j<3 && j+pg.row<n;++j){
+        for(int j=0;j<Page::capacity && j+pg.row<n;++j){
             const auto& e=d->entries[j+pg.row];
-            int y=228+56*j;
-            box(17,y,356,52,white);
-            box(17,y,4,52,e.kind==Kind::Meal?0xffefa36c:leaf);
-            auto msg=memory(e);
-            if(e.count>1)msg+=L"  ×"+to_wstring(e.count);
-            text(30,y+3,333,msg);
-            std::wstring detail;
-            for(int i:e.costumes){
-                if(!detail.empty())detail+=L"、";
-                detail+=outfit(i);
-            }
-            if((e.kind==Kind::Meal||e.kind==Kind::Gift||e.kind==Kind::ReunionGift)&&e.detail==int(Food::Cake))
-                detail=flavor(e.recipe)+L"  ·  "+detail;
-            text(30,y+25,335,detail,muted,-1);
+            int y=74+52*j;
+            box(12,y,244,48,white);
+            box(12,y,3,48,e.kind==Kind::Meal?peach:e.kind==Kind::Focus?0xff76a3b1:leaf);
+            text(20,y+1,218,memory(e));
+            std::wstring detail=who(e,0,8);
+            if(e.count>1)detail=L"×"+to_wstring(e.count)+L"  "+detail;
+            text(20,y+22,218,detail,muted,-1);
+            arrow(245,y+23,1,0xffacbeac);
         }
-        if(pg.row)text(25,404,80,L"‹ 上页",leaf,0,true);
-        text(124,404,142,L"今天  ·  "+to_wstring(pg.row/3+1)+L" / "+to_wstring(std::max(1,(n+2)/3)),ink,0,true);
-        if(pg.row+3<n)text(285,404,80,L"下页 ›",leaf,0,true);
+        const bool past=pg.date && pg.date!=today;
+        if(pg.row)text(7,234,74,L"‹ 上页",leaf,0,true);
+        if(past || n>Page::capacity){
+            auto label=past?L"回今天":L"今天";
+            text(79,234,110,label+std::wstring(L" · ")+to_wstring(pg.row/Page::capacity+1)+L" / "+
+                to_wstring(std::max(1,(n+Page::capacity-1)/Page::capacity)),ink,-1,true);
+        }else text(67,234,134,L"今天",muted,-1,true);
+        if(pg.row+Page::capacity<n)text(187,234,74,L"下页 ›",leaf,0,true);
+        g.Restore(original);
     }
 };
 }

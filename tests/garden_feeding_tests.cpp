@@ -19,7 +19,9 @@ void interaction() {
     for(auto s:{Scene::Sleep,Scene::Still,Scene::Toss,Scene::Slide,Scene::Carry,Scene::Land,Scene::Jump}) {
         a.play(s);assert(!a.offer());
     }
-    for(auto s:{Scene::Run,Scene::Toolbox,Scene::Cheer,Scene::Read,Scene::KittyEntry,Scene::WilisBloom}) {
+    for(auto s:{Scene::Run,Scene::Toolbox,Scene::Cheer,Scene::Read,Scene::KittyEntry,Scene::WilisBloom,
+                Scene::ChuqingEntry,Scene::ChuqingBreeze,Scene::ChuqingChase,Scene::TulipEntry,
+                Scene::NymphEntry,Scene::NymphSwing,Scene::NymphWard}) {
         a.play(s);a.pet.pose.age=1.2;
         auto top=a.frame().lift();
         assert(a.offer() && !a.offer());
@@ -36,13 +38,13 @@ void interaction() {
     assert(a.offer());
     a.select(Food(99));
     assert(!a.feed(.5f,.3f,.14f));
-    a.select(Food::Candy);
+    a.select(Food::MilkTea);
     assert(b.offer());b.select(Food::Cookie);
     assert(a.feed(-1,-2,.21f,true) && b.feed(.5f,.1f,.16f));
-    assert(a.serving.food==Food::Candy && b.serving.food==Food::Cookie);
+    assert(a.serving.food==Food::MilkTea && b.serving.food==Food::Cookie);
     a.notify(garden::Status::Working);
     assert(a.scene==Scene::Eat && !a.feed(.5f,.55f,.14f));
-    for(int i=0;i<250;++i)a.tick(1./60,area,168,0,0);
+    for(int i=0;i<3610;++i)a.tick(1./60,area,168,0,0);
     assert(a.frame().studying && b.scene==Scene::Eat);
     b.play(Scene::Carry);b.release({},168);
     assert(!b.frame().feedingNow());
@@ -75,7 +77,7 @@ void continuity() {
             auto start=feeding::flight(a.serving,0),end=feeding::flight(a.serving,feeding::catchTime);
             assert(closeEnough(start.x,.54f)&&closeEnough(start.y,.28f)&&closeEnough(start.width,.14f));
             assert(closeEnough(end.x,feeding::palmX)&&closeEnough(end.y,feeding::palmY)&&closeEnough(end.width,feeding::portion));
-            constexpr int seconds[]{4,6,15,22,40,50,90,120};
+            constexpr int seconds[]{60,6,15,22,40,50,90,120};
             int swallowed=0,quiet=0;
             double t=0;
             while(a.scene==Scene::Eat && t<seconds[index]+1) {
@@ -161,8 +163,117 @@ struct WindowTest {
     }
 };
 
+void drinksAndPasses(){
+    using namespace feeding;
+    for(int n=1;n<=8;++n)for(int j=0;j<n;++j){
+        Serving s{};
+        s.food=Food::MilkTea;s.people=n;s.index=j;s.leftGuests=0xaa;
+        const auto end=duration(s.food,n);
+        assert(std::abs(end*n-60)<.001);
+        int swallowed=0;
+        float prev=0;
+        for(int frame=0;frame<=int(end*60);++frame){
+            const float t=frame/60.f;
+            auto m=sample(s,t,true,false);
+            assert(m.tilt==0 && m.bites>=swallowed && m.bites<=swallowed+1);
+            assert(m.progress>=prev && m.progress<=1 && m.taken==m.bites);
+            assert(std::abs(m.lift-sample(s,t-.016f,true,false).lift)<.04f);
+            if(t>=2.6f && t<=end-1.7)assert(m.lift==1 && m.hold==1 && m.resting);
+            if(n>1 && t<servedAt)assert(m.lift==0 && !m.bites);
+            prev=m.progress;swallowed=m.bites;
+            auto milk=s;milk.food=Food::Milk;
+            assert(sample(milk,t,true,false).tilt==0);
+        }
+        assert(swallowed==bites(s.food,n));
+        if(!j)continue;
+        auto host=s;host.index=0;
+        for(int frame=0;frame<=96;++frame){
+            const float t=frame/60.f;
+            const auto a=pass(host,j,t),b=pass(s,j,t);
+            assert(closeEnough(a.width+b.width,1) && a.x*b.x<=0);
+            if(t<=cutAt)assert(a.width==1 && b.width==0);
+            if(t>=servedAt)assert(a.width==0 && b.width==1);
+            const auto m=sample(s,t,true,false);
+            assert(m.exchange*passDirection(s,j)<=0);
+            assert(m.extend[1-j%2]==0);
+        }
+    }
+    for(auto f:{Food::MilkTea,Food::IceCream,Food::Chicken}){
+        Appearance a{f,0,1,0,bites(f)};
+        const auto full=sprite(a).pixels;
+        a.used=a.total/2;
+        const auto half=sprite(a).pixels;
+        a.used=a.total-1;
+        assert(full!=half && half!=sprite(a).pixels);
+    }
+    puts("PASS: upright milk, continuous 60s tea, directional passes and visible portions");
+}
+
+void cakeDecorations(){
+    using namespace feeding;
+    std::set<std::array<unsigned,32*32>> shapes;
+    for(int fruit=0;fruit<5;++fruit){
+        const int recipe=fruit*25;
+        auto shape=sprite({Food::Cake,recipe,1,0,1,Piece::Fruit}).pixels;
+        if(fruit==cakeArt::Durian){
+            // She should still be holding layers at the last bite, never a pod.
+            assert(shape==sprite({Food::Cake,recipe,1,0,1,Piece::Bite}).pixels);
+        }
+        for(auto& color:shape)color=unsigned(color!=0);
+        shapes.insert(shape);
+        for(int people=1;people<=8;++people){
+            Appearance serving{Food::Cake,recipe,people,0,bites(Food::Cake,people),
+                               people==1?Piece::Whole:Piece::Portion};
+            const auto& fruitArt=cakeArt::fruits[fruit];
+            const auto decorated=[&](const Sprite& image){
+                if(fruit==cakeArt::Durian){
+                    // A narrow slice must still have distinct golden crêpes.
+                    for(int x=0;x<Sprite::n;++x){
+                        int layers=0;
+                        for(int y=0;y<Sprite::n;++y){
+                            const unsigned c=image.at(x,y)&0xffffff;
+                            if(c==fruitArt.ink || c==fruitArt.shadow)++layers;
+                        }
+                        if(layers>=4)return true;
+                    }
+                    return false;
+                }
+                for(int y=0;y<14;++y)for(int x=0;x<32;++x)
+                    if(image.at(x,y)==(0xff000000|fruitArt.ink))return true;
+                return false;
+            };
+            for(int i=0;i<people;++i){
+                serving.sector=i;
+                assert(decorated(sprite(serving)));
+            }
+            serving.sector=0;
+            const auto bare=sprite({Food::Cake,recipe,1,1,1}).pixels;
+            for(int i=0;i<=serving.total;++i){
+                serving.used=i;
+                const auto& img=sprite(serving);
+                const bool empty=people==1?img.pixels==bare:
+                    std::none_of(img.pixels.begin(),img.pixels.end(),[](unsigned p){return p!=0;});
+                assert(empty==(i==serving.total));
+            }
+        }
+    }
+    // The five forkfuls should be distinct even without colour.
+    assert(shapes.size()==5);
+    puts("PASS: five distinct forkfuls, fruit and crepe slices for 1-8 people, empty plates");
+}
+
 void portions() {
     using namespace feeding;
+    static_assert(bites(Food::Pizza)%pizzaSlices==0);
+    int previousArea=1025;
+    for(int removed=1;removed<=pizzaSlices;++removed){
+        const auto& art=sprite({Food::Pizza,0,pizzaSlices,removed,pizzaSlices,Piece::Platter});
+        const auto empty=sprite({Food::Pizza,0,1,1,1}).pixels;
+        int covered=0;
+        for(size_t i=0;i<empty.size();++i)covered+=art.pixels[i]!=empty[i];
+        assert(covered<previousArea && (covered==0)==(removed==pizzaSlices));
+        previousArea=covered;
+    }
     for(int n=1;n<=8;++n)for(int f=0;f<int(Food::Count);++f){
         Serving s{};
         s.food=Food(f);s.people=n;s.index=n-1;
@@ -183,7 +294,37 @@ void portions() {
     assert(cakes.size()==125);
     for(auto f:{Food::Pizza,Food::Cake}){
         std::set<std::array<unsigned,32*32>> cuts;
-        for(int n=2;n<=8;++n)cuts.insert(sprite(f,false,0,n).pixels);
+        for(int n=2;n<=8;++n){
+            cuts.insert(sprite(f,false,0,n).pixels);
+            Serving host{};
+            host.food=f;host.people=n;host.leftGuests=0xAA;
+            for(int i=1;i<n;++i){
+                Serving guest=host;guest.index=i;
+                assert(pass(host,i,.87f).width==1 && !pass(guest,i,.87f).width);
+                assert(!pass(host,i,1.55f).width && pass(guest,i,1.55f).width==1);
+                for(int frame=0;frame<94;++frame){
+                    auto a=pass(host,i,frame/60.f),b=pass(guest,i,frame/60.f);
+                    assert(a.x*b.x<=0 && a.width+b.width<=1.001f);
+                }
+            }
+            // Each slice has its own silhouette and the last mouthful
+            // leaves only the separately rendered plate.
+            std::set<std::array<unsigned,32*32>> pieces;
+            Appearance piece{f,0,n,0,bites(f,n),Piece::Portion};
+            for(int i=0;i<n;++i){
+                piece.sector=i;
+                pieces.insert(sprite(piece).pixels);
+            }
+            assert(pieces.size()==size_t(n));
+            piece.sector=0;
+            int previous=1025;
+            for(;piece.used<=piece.total;++piece.used){
+                const auto& pixels=sprite(piece).pixels;
+                int covered=int(std::count_if(pixels.begin(),pixels.end(),[](unsigned p){return p!=0;}));
+                assert(covered<=previous && (covered==0)==(piece.used==piece.total));
+                previous=covered;
+            }
+        }
         assert(cuts.size()==7);
     }
     Garden a(91);
@@ -208,14 +349,16 @@ void trajectory() {
     using namespace Gdiplus;
     // Joint positions do not depend on the colour atlas. Use neutral
     // texels and the actual depth renderer to measure post-IK positions.
-    std::vector<unsigned> neutral(Model::wilisWidth*Model::wilisHeight,0xff998877);
+    std::vector<unsigned> neutral(std::max({Model::wilisWidth*Model::wilisHeight,
+        Model::qingWidth*Model::qingHeight,Model::tulipWidth*Model::tulipHeight}),0xff998877);
     Bitmap src(L"resources/garden/emma.png");
     Model model;model.init(src);model.detailMap=neutral.data();
     PixelArt art;art.begin(168);
     const int n=art.resolution();
     Bitmap target(n,n,PixelFormat32bppPARGB);Graphics g(&target);
-    for(int skin=0;skin<=int(Costume::Wilis);++skin) {
-        art.skin=Costume(skin);
+    for(int test=0;test<costumeCount+3;++test) {
+        const int skin=test%costumeCount;
+        art.skin=costumes[skin];
         Garden a(283);
         a.pet.roam=false;
         a.perform(skin%2?Scene::Run:Scene::Wave,area,168);
@@ -225,7 +368,12 @@ void trajectory() {
             model.draw(g,solve(f),f,float(n),art.source.data(),{},&art);
         };
         draw();
-        assert(a.offer());a.select(skin==4?Food::Milk:Food::Strawberry);
+        const auto item=test==costumeCount?Food::MilkTea:test==costumeCount+1?Food::Chicken:
+                        test==costumeCount+2?Food::IceCream:skin==4?Food::Milk:Food::Strawberry;
+        assert(a.offer());a.select(item);
+        if(item==Food::IceCream){
+            a.serving.people=4;a.serving.index=3;a.serving.leftGuests=0xA;
+        }
         float peak=0,accel=0;int peakAt=0,accelAt=0;
         V speed[2]{};
         for(int frame=0;frame<=300;++frame) {
@@ -243,10 +391,26 @@ void trajectory() {
                 speed[j]=delta;
             }
         }
-        std::printf("Skin %d at 60Hz: max grip step %.2f px @ %d, max change %.2f px/frame @ %d\n",
-                    skin,peak,peakAt,accel,accelAt);
+        std::printf("Skin %d food %d at 60Hz: max grip step %.2f px @ %d, max change %.2f px/frame @ %d\n",
+                    skin,int(item),peak,peakAt,accel,accelAt);
         std::fflush(stdout);
         assert(peak<7 && accel<1.1f);
+        // A touch can interrupt a seated meal at the top of the fork arc.
+        // Entering the next pose must not pop either wrist into neutral.
+        model.live=true;
+        a.serving={};a.serving.food=Food::Cake;
+        a.play(Scene::Eat);a.pet.pose.age=7.4;
+        draw();
+        auto left=model.grip[0],right=model.grip[1];
+        a.play(Scene::Nod);
+        draw();
+        assert((model.grip[0]-left).length()<.1f && (model.grip[1]-right).length()<.1f);
+        for(int j=0;j<26;++j){
+            left=model.grip[0];right=model.grip[1];
+            a.tick(1./60,area,168,0,0);draw();
+            assert(std::max((model.grip[0]-left).length(),(model.grip[1]-right).length())*168/canvas<7);
+        }
+        model.live=false;
     }
 }
 
@@ -256,8 +420,8 @@ void frames() {
     assert(artist.ready());
     artist.pixelStyle(true);
     std::vector<double> times;
-    for(int i=0;i<=int(Costume::Wilis);++i) {
-        artist.costume(Costume(i));
+    for(int i=0;i<costumeCount;++i) {
+        artist.costume(costumes[i]);
         for(int n:{168,420}) {
             std::vector<unsigned> pixels(n*n);
             Bitmap image(n,n,n*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(pixels.data()));
@@ -310,8 +474,8 @@ void frames() {
         }
     }
     std::sort(times.begin(),times.end());
-    std::printf("PASS: 5 costumes x 8 foods x 2 sizes, handoff and bounds; 168px CPU render median %.2f ms, p95 %.2f ms\n",
-                times[times.size()/2],times[times.size()*95/100]);
+    std::printf("PASS: %d costumes x 8 foods x 2 sizes, handoff and bounds; 168px CPU render median %.2f ms, p95 %.2f ms\n",
+                costumeCount,times[times.size()/2],times[times.size()*95/100]);
 }
 }
 int main(int argc,char** argv) {
@@ -323,7 +487,7 @@ int main(int argc,char** argv) {
         swprintf_s(name,L"Garden.Feeding.Test.%lu",GetCurrentProcessId());
         desktop=CreateDesktopW(name,nullptr,nullptr,0,GENERIC_ALL,nullptr);
         assert(desktop && SetThreadDesktop(desktop));
-    } else {interaction();continuity();portions();}
+    } else {interaction();continuity();portions();drinksAndPasses();cakeDecorations();}
     Gdiplus::GdiplusStartupInput input;
     ULONG_PTR token;
     assert(Gdiplus::GdiplusStartup(&token,&input,nullptr)==Gdiplus::Ok);

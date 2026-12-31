@@ -1,4 +1,5 @@
 #pragma once
+#include "costume.h"
 #include "menu.h"
 #include <algorithm>
 #include <bitset>
@@ -8,6 +9,9 @@
 
 namespace garden::companion {
 enum class Kind {Meal,Touch,Focus,Reunion,Care,Social,Gift,ReunionGift};
+// Non-cake meals were always written with recipe zero. Distinguish the
+// new drink from legacy sweets without renumbering the other seven foods.
+constexpr int milkTeaRecipe=1;
 struct Entry {
     Kind kind;
     int detail,recipe;
@@ -24,10 +28,15 @@ struct State {
     std::wstring level=L"1";
     int xp=0,satiety=60,firstDay=0;
     uint64_t drainMs=0,totalMeals=0,totalFocus=0,totalTouches=0;
+    uint64_t totalFocusMs=0;
+    void addFocusTime(uint64_t elapsed){
+        totalFocusMs+=std::min(elapsed,UINT64_MAX-totalFocusMs);
+    }
     Food favored=Food::Strawberry;
     int recipe=0,favoredRecipe=32;
     std::bitset<125> favorites;
-    bool care=true,social=true;
+    bool care=true,social=true,allowSlacking=true;
+    int lastMinutes=25,focusCarry=0;
     int lastGiftDay=0,careDay=0,careCount=0,touchDay=0,touchCount=0;
     int64_t lastGiftUtc=0,lastSeenUtc=0,lastCareUtc=0,lastSocialUtc=0;
     std::vector<Day> days;
@@ -36,10 +45,13 @@ struct State {
         return item==favored || (item==Food::Cake && mix==favoredRecipe);
     }
     bool advance(uint64_t activeMs) {
-        constexpr uint64_t interval=450000; // eight points per hour
-        drainMs+=activeMs;
-        int spent=int(std::min<uint64_t>(drainMs/interval,satiety));
-        drainMs%=interval;
+        // Existing saves measure a point in 450000 ticks. Keep the fraction
+        // across upgrades and advance three ticks per awake millisecond.
+        constexpr uint64_t interval=150000;
+        drainMs+=3*(activeMs%interval);
+        auto elapsed=activeMs/interval+drainMs/(3*interval);
+        int spent=int(std::min<uint64_t>(elapsed,satiety));
+        drainMs%=3*interval;
         satiety-=spent;
         return spent!=0;
     }
@@ -90,17 +102,19 @@ struct State {
         add(points);
         return points;
     }
-    int focus(int date,int costume) {
+    int focus(int date,int costume,int minutes=25) {
         ++totalFocus;
-        record(date,Kind::Focus,costume);
-        add(18);
-        return 18;
+        record(date,Kind::Focus,costume,minutes);
+        const int scaled=minutes*18+focusCarry;
+        focusCarry=scaled%25;
+        add(scaled/25);
+        return scaled/25;
     }
 };
 
 struct Person {uint64_t instance; int costume;};
-enum class Reason {Ok,Busy,Wait,Taste,Full};
-struct Start {uint64_t id=0; Reason reason=Reason::Busy;};
+enum class Reason {Ok,Busy};
+struct Start {uint64_t id=0; Reason reason=Reason::Busy; Appetite before=Appetite::Normal;};
 struct Receipt {bool accepted=false,completed=false,up=false; int gain=0;};
 
 // An equal share can contain multiple bites. Keep its denominator fixed even
@@ -129,6 +143,7 @@ public:
         for(const auto& m:current)sum+=m.credit(m.consumed+m.left)-m.credit(m.consumed);
         return sum;
     }
+    bool empty() const {return current.empty();}
     bool busy(uint64_t instance) const {
         for(const auto& m:current)for(const auto& p:m.portions)
             if(p.left && p.person.instance==instance)return true;
@@ -141,19 +156,18 @@ public:
         if(who.empty()||who.size()>8||unsigned(food)>=std::size(treats)||
            unsigned(recipe)>=125||bites<1||bites>64)return {};
         for(auto i=who.begin();i!=who.end();++i) {
-            if(busy(i->instance)||unsigned(i->costume)>=5)return {};
+            if(busy(i->instance)||int(costumeFrom(i->costume))!=i->costume)return {};
             for(auto j=who.begin();j!=i;++j)if(j->instance==i->instance)return {};
         }
-        if(state.satiety>=100)return {0,Reason::Full};
-        if(state.satiety>=90)return {0,Reason::Taste};
-        int occupied=state.satiety+reserved();
-        if(occupied>=90)return {0,Reason::Wait};
-        int budget=std::min(treats[int(food)].gain,100-occupied);
-        Meal m{next++,food,food==Food::Cake?recipe:0,bites,budget,state.likes(food,recipe)?12:8,{}};
+        // Reserve only the available nutrition. A full gardener can still
+        // join the meal, finish her portion and share the same diary entry.
+        const int occupied=state.satiety+reserved();
+        const auto value=mealValue(food,state.likes(food,recipe),occupied);
+        Meal m{next++,food,food==Food::Cake?recipe:0,bites,value.nutrition,value.affection,{}};
         m.left=bites*int(who.size());
         for(auto p:who)m.portions.push_back({p,0,bites});
         current.push_back(std::move(m));
-        return {current.back().id,Reason::Ok};
+        return {current.back().id,Reason::Ok,appetite(occupied)};
     }
     Receipt bite(State& state,uint64_t id,uint64_t instance,int index,int date) {
         for(auto i=current.begin();i!=current.end();++i) {
@@ -175,7 +189,7 @@ public:
                     result.gain=m.points;
                     result.up=state.add(m.points);
                     ++state.totalMeals;
-                    Entry entry{Kind::Meal,int(m.food),m.recipe,{}};
+                    Entry entry{Kind::Meal,int(m.food),m.food==Food::MilkTea?milkTeaRecipe:m.recipe,{}};
                     for(const auto& part:m.portions)entry.costumes.push_back(part.person.costume);
                     state.remember(date,std::move(entry));
                 }

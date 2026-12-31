@@ -42,7 +42,7 @@ template<class Top,class Skirt> void Model::wilisDress(Top top,Skirt skirt,const
             light-=.04f*smooth((q.y-121)/9)*smooth((155-q.y)/12);
             Mapped point=uv(p,227.5f+3.2f*lateral,wilisBodice+22.5f+3.2f*(q.y-125),light);
             if(j>=4 && j<=12 && std::abs(x)>.999f) {
-                auto& socket=wilisArmhole[u>0];
+                auto& socket=armhole[u>0];
                 int k=u*face<0?j-4:20-j;
                 socket.edge[k%16]=point;
             }
@@ -50,7 +50,7 @@ template<class Top,class Skirt> void Model::wilisDress(Top top,Skirt skirt,const
         },6);
     }
     for(int i=0;i<2;++i) {
-        auto& socket=wilisArmhole[i];
+        auto& socket=armhole[i];
         socket.center=chest(i?30.f:-30.f,138,0);
         socket.out=i?right:right*(-1);
         socket.front=front;
@@ -237,7 +237,7 @@ template<class Top,class Skirt> void Model::wilisDress(Top top,Skirt skirt,const
 
 void Model::wilisSleeve(int index,P shoulder,P elbow,P wrist) {
     part(PixelArt::Skin);
-    const auto& socket=wilisArmhole[index];
+    const auto& socket=armhole[index];
     // Keep the ends of the clavicles attached to the animated rib cage.
     // The hand target and elbow are still set by the action or the prop.
     P root=socket.center+(shoulder-socket.center)*.36f;

@@ -237,11 +237,13 @@ template<class Boot> void Model::dressLeg(Boot boot,int index,P hip,P knee,P ank
     P up=(knee-hip).normal(),down=(ankle-knee).normal();
     auto section=[](P axis) {return (P{1,0,0}-axis*axis.x).normal();};
     P right=section(up),front=right.cross(up);
-    part(PixelArt::Porcelain);
-    surface<16>(7,pearl,[&](int j,float x,float z){
-        float t=j*.137f;
-        P p=hip+(knee-hip)*t+(right*x+front*z)*(16-t*3.8f);
-        return Mapped{p,0,0,.95f+.1f*z};
+    const float swing=nymph()?summerPose.seat:0.f;
+    part(swing>0?PixelArt::Stage:PixelArt::Porcelain);
+    surface<16>(7,swing>0?nymphSkin:pearl,[&](int j,float x,float z){
+        // The fitted qipao is closed above the side slit.
+        float t=chuqing()?.53f+j*.04f:j*.137f;
+        P p=hip+(knee-hip)*t+(right*x+front*z)*((chuqing()?13.6f:16)-t*3.8f);
+        return Mapped{p,0,0,.95f+.1f*z-.13f*swing};
     });
     part(PixelArt::Stage);
     // A single stocking passes over the kneecap. Transport the pattern
@@ -257,12 +259,14 @@ template<class Boot> void Model::dressLeg(Boot boot,int index,P hip,P knee,P ank
             P a=knee+(hip-knee)*.14f,b=knee+(ankle-knee)*.2f;
             p=a*((1-u)*(1-u))+knee*(2*u*(1-u))+b*(u*u);
         }
-        center[j]=p;
         sideVec[j]=section(axis);
         forward[j]=sideVec[j].cross(axis);
+        // The calf bulges behind the shin and tapers into the ankle.
+        float calf=smooth((j-5)/4.f)*smooth((15-j)/5.f);
+        center[j]=p-forward[j]*(2.35f*calf*swing);
     }
     auto at=[&](int j,float x,float z,float lift=0.f){
-        float size=radius[j]+lift;
+        float size=radius[j]*(1-.135f*swing*smooth((j-8)/6.f))+lift;
         P p=center[j]+(sideVec[j]*x+forward[j]*z)*size;
         if(j>=14) {
             P target=boot({x*size,(j-14)*10.f,z*size});
@@ -270,16 +274,25 @@ template<class Boot> void Model::dressLeg(Boot boot,int index,P hip,P knee,P ank
         }
         return p;
     };
-        if(wilis()){wilisLeg(boot,at,index);return;}
-        if(kitty()){kittyLeg(boot,at);return;}
-        if(nymph()) {
-            part(PixelArt::Porcelain);
-            surface<16>(19,pearl,[&](int j,float x,float z){
-            return Mapped{at(j,x,z),0,0,.96f+.11f*z-.07f*x};
+    if(chuqing()){chuqingLeg(boot,at,index);return;}
+    if(wilis()){wilisLeg(boot,at,index);return;}
+    if(kitty()){kittyLeg(boot,at);return;}
+    if(nymph()) {
+        part(swing>0?PixelArt::Stage:PixelArt::Porcelain);
+        surface<16>(19,swing>0?nymphSkin:pearl,[&](int j,float x,float z){
+            float shade=swing*(.1f+.115f*smooth((10-j)/6.f)+.055f*index+.085f*x*(index?-1.f:1.f));
+            return Mapped{at(j,x,z),0,0,.96f+.11f*z-.07f*x-shade};
         });
+        // Shape the instep and heel with the same map as the straps.
+        auto sandal=[&](P p){
+            float arch=swing*smooth((p.y-38)/19)*smooth((23-p.z)/31);
+            p.y-=10.6f*arch+1.6f*swing*smooth((p.y-62)/4);
+            p.x*=1-.15f*arch;
+            return boot(p);
+        };
         lathe<16>({{34,0,8,8},{43,0,9,10},{51,0,10,15,5},{57,0,11,22,11},
-                   {62,0,10,21,11},{63,0,0,0,11}},pearl,[&](P p,float x,float z){
-            return Mapped{boot(p),0,0,.96f+.12f*z-.06f*x};
+                   {62,0,10,21,11},{63,0,0,0,11}},swing>0?nymphSkin:pearl,[&](P p,float x,float z){
+            return Mapped{sandal(p),0,0,.96f+.12f*z-.06f*x-(.075f+.055f*index)*swing};
         });
         part(PixelArt::Stage);
         // The two gold ties cross on the shin, then follow the foot into
@@ -287,25 +300,26 @@ template<class Boot> void Model::dressLeg(Boot boot,int index,P hip,P knee,P ank
         for(float s:{-1.f,1.f}) {
             auto vine=[&](int j) {
                 float angle=s*(j-16)*.68f+.15f;
-                return at(j,std::sin(angle),std::cos(angle),1.25f);
+                return at(j,std::sin(angle),std::cos(angle),1.25f-.37f*swing);
             };
-            for(int j=6;j<18;++j)thread(vine(j),vine(j+1),1.04f,0xd89944);
-            P strap=boot({10*s,56,19});
-            thread(boot({0,41,10}),strap,1.48f,0xdbad5b);
-            thread(strap,boot({0,54,32}),1.47f,0x90ae49);
-            thread(boot({10*s,57,24}),boot({-3*s,53,30}),1.05f,0xb69246);
+            for(int j=6;j<18;++j)thread(vine(j),vine(j+1),1.04f-.13f*swing,0xd89944);
+            P strap=sandal({10*s,56,19});
+            thread(sandal({0,41,10}),strap,1.48f,0xdbad5b);
+            thread(strap,sandal({0,54,32}),1.47f,0x90ae49);
+            thread(sandal({10*s,57,24}),sandal({-3*s,53,30}),1.05f,0xb69246);
         }
         // Two iridescent wings above each ankle, behind a white blossom.
         float outward=index?1.f:-1.f;
         P pin=boot({8*outward,28,4});
-        leaf(pin,boot({18*outward,8,-4}),boot({3*outward,2,2})-boot({0,0,0}),0xd5f4f1);
-        leaf(pin,boot({17*outward,22,-13}),boot({0,4,1})-boot({0,0,0}),0xb4ded8);
-        thread(pin,boot({18*outward,8,-4}),.88f,0xfffef1);
+        P wingTip=boot({(18+4*swing)*outward,8,-4-6*swing});
+        leaf(pin,wingTip,boot({(3+1.2f*swing)*outward,2,2})-boot({0,0,0}),0xd5f4f1);
+        leaf(pin,boot({(17+4*swing)*outward,22,-13-5*swing}),boot({0,4+swing,1})-boot({0,0,0}),0xb4ded8);
+        thread(pin,wingTip,.88f,0xfffef1);
         flower(pin+P{0,0,2},5.4f,0xffffee,0xe8aa36);
-        flower(boot({0,54,32}),3.2f,0xfffddd,0xffb847);
+        flower(sandal({0,54,32}),3.2f,0xfffddd,0xffb847);
         lathe<16>({{60,0,11,23,11},{63,0,11,23,11},{65,0,10,15,18},{66,0,0,0,18}},
-            0xc18b44,[&](P p,float x,float z){return Mapped{boot(p),0,0,.9f+.16f*z-.13f*x};});
-        capsule(boot({0,57,-8}),boot({0,67,-9}),3.3f,1.8f,0xbd8b3b);
+            0xc18b44,[&](P p,float x,float z){return Mapped{sandal(p),0,0,.9f+.16f*z-.13f*x};});
+        capsule(sandal({0,57,-8}),boot({0,67,-9}),3.3f,1.8f,0xbd8b3b);
         return;
     }
     surface<20>(19,0x493960,[&](int j,float x,float z){

@@ -1,17 +1,118 @@
 #include "../src/garden/painter.h"
 #include "../src/garden/motion.h"
 #include "../src/garden/model.h"
+#include "../src/garden/seating.h"
 #include "../src/garden/kitty_entry.h"
+#include "../src/garden/idol_motion.h"
 #include "../src/garden/wilis_motion.h"
+#include "../src/garden/chuqing_motion.h"
+#include "../src/garden/nymph_motion.h"
+#include "../src/garden/nymph_drape.h"
 #include <cassert>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 using namespace garden;
 using namespace Gdiplus;
 namespace {
 constexpr Area area{-1920,0,0,1032};
+
+void seatedVolume(){
+    // Sample the same waist, hip and knee sections during the descent.
+    // A single linear shear used to collapse the two outer skirt tiers.
+    P previous{};
+    for(int i=0;i<=60;++i){
+        const float w=smooth(i/60.f);
+        const float down=sitting::drop(w),forward=sitting::reach(w),belt=208+down;
+        P hip{110,belt+23,-3},knee{110,belt+120,6},foot{110,414+down,0};
+        sitting::bend(hip,knee,foot,down,forward);
+        LegPose legs[2]{{hip,knee,foot},{hip-P{30,0,0},knee-P{30,0,0},foot-P{30,0,0}}};
+        auto cloth=[&](float h,float z){
+            Mapped v{{95,belt+h,z}};
+            sitting::drape(v,belt,down,forward,legs);
+            assert(std::isfinite(v.light) && v.light>0);
+            return v.p;
+        };
+        if(down>=sitting::fullDrop*.25f){
+            for(auto leg:legs)for(int h=38;h<=124;h+=2){
+                Mapped v{{leg.hip.x,belt+h,19}};
+                sitting::drape(v,belt,down,forward,legs);
+                P axis=leg.knee-leg.hip;
+                float t=std::clamp((v.p-leg.hip).dot(axis)/axis.dot(axis),0.f,1.f);
+                assert((v.p-leg.hip-axis*t).length()>14.8f);
+            }
+        }
+        assert(std::abs(foot.y-414)<.001f);
+        assert((cloth(0,18)-P{95,belt,18}).length()<.001f);
+        assert((cloth(180,26)-P{95,388,26+forward}).length()<.001f);
+        const P upper=cloth(36,32),lower=cloth(82,48);
+        assert(lower.y-upper.y>19);
+        if(i)assert((lower-previous).length()<4);
+        previous=lower;
+        if(i==60){
+            assert(std::abs(hip.y+13-sitting::stoolTop)<1);
+            assert(knee.z>hip.z+80 && knee.y>hip.y+25);
+            assert(cloth(55,-24).y>cloth(55,24).y+17);
+            assert(cloth(105,26).z>knee.z+14);
+        }
+    }
+    puts("PASS: seated hip support, lap volume, knee clearance and grounded feet");
+}
+
+void deskContact(){
+    Bitmap source(L"resources/garden/emma.png"),tile(192,192,PixelFormat32bppPARGB);
+    Graphics g(&tile);
+    Model model;model.init(source);assert(model.ready());
+    Frame f;f.scene=Scene::Sleep;f.restPose=RestPose::Desk;
+    // The elbows have settled by 1.72 s. Both palms must remain on
+    // the wood throughout the head turn and the full breathing cycle.
+    V first[2]{};
+    for(double age:{1.73,1.94,2.21,2.55,3.3,4.8,5.9,7200.2}){
+        f.pose.time=f.pose.age=age;
+        model.draw(g,solve(f),f,192,nullptr,{},nullptr);
+        for(int i=0;i<2;++i){
+            if(age==1.73)first[i]=model.grip[i];
+            assert((model.grip[i]-first[i]).length()<.01f);
+            float surface=453+(restSurface(i?121.f:101.f)-208)*modelScale;
+            float gap=(surface-model.grip[i].y)/modelScale;
+            assert(gap>4 && gap<5.5f);
+        }
+        assert(model.grip[0].x>model.grip[1].x);
+    }
+    puts("PASS: crossed palms follow the desk plane through head descent and breathing");
+}
+
+void floatingSleep(Painter& artist){
+    // Sample the actual layered-window buffer at the resting cadence.
+    // The empty area beside the classic hat should always contain ink,
+    // including when one of the three letters wraps around.
+    artist.pixelStyle(true);artist.costume(Costume::Classic);
+    constexpr int size=252;
+    std::vector<unsigned> px(size*size),prev;
+    Bitmap image(size,size,size*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(px.data()));
+    Graphics g(&image);g.ScaleTransform(float(size)/canvas,float(size)/canvas);
+    for(auto style:{RestPose::Standing,RestPose::Seated,RestPose::Desk}){
+        Frame f;f.live=true;f.scene=Scene::Sleep;f.restPose=style;
+        f.pose.action=Action::Sleep;f.pose.age=settleTime(style);
+        for(int j=0;j<=48;++j){
+            f.pose.time=1.+j/12.;
+            artist.draw(g,f,px.data());
+            int changed=0,visible=0,partial=0;
+            for(int y=8;y<123;++y)for(int x=163;x<196;++x){
+                int i=y*size+x;
+                unsigned alpha=px[i]>>24;
+                visible+=alpha>90;
+                partial+=alpha>0 && alpha<255;
+                if(j)changed+=prev[i]!=px[i];
+            }
+            assert(visible>=8 && partial>0 && (!j || changed>5));
+            prev=px;
+        }
+    }
+    puts("PASS: three rest styles, moving translucent sleep marks at 12 Hz, no empty frames");
+}
 
 void behavior() {
     Garden g(87);
@@ -28,7 +129,53 @@ void behavior() {
     assert(g.rate()==0 && g.scene==Scene::Still);
     g.play(Scene::Sleep);
     g.tick(.2,area,300,1,1);g.tick(.2,area,300,1,1);g.tick(.2,area,300,1,1);
+    assert(g.rate()==60);
+    g.tick(.2,area,300,0,0);g.tick(.2,area,300,0,0);
     assert(g.rate()==12);
+    g.play(Scene::Idle);
+    int seen=0,prior=-1;
+    for(int trial=0;trial<24;++trial){
+        g.toggleRest();
+        int mode=int(g.frame().restPose);
+        assert(mode!=prior && g.rate()==60 && !g.canFeed());
+        prior=mode;seen|=1<<mode;
+        for(int i=0;i<166;++i){
+            g.tick(1./60,area,300,0,0);
+            auto rig=solve(g.frame());
+            if(mode==int(RestPose::Desk) && g.pet.pose.age>=1.73){
+                assert(rig.nap.settle==1 && rig.nap.table==1 && rig.seat==1);
+                assert(std::abs(rig.yaw)<.001f);
+            }
+        }
+        assert(g.rate()==12);
+        g.toggleRest();
+        assert(g.rate()==60);
+        for(int i=0;i<120;++i)g.tick(1./60,area,300,0,0);
+        assert(g.scene==Scene::Idle && g.canFeed());
+    }
+    assert(seen==7);
+    for(auto velocity:{Velocity{},Velocity{1900,-1350}}){
+        g.toggleRest();
+        auto style=g.frame().restPose;
+        g.play(Scene::Carry);g.release(velocity,300);
+        assert(g.asleep() && !g.canFeed());
+        g.notify(garden::Status::Working,10);
+        for(int i=0;i<720;++i){
+            g.tick(1./60,area,300,0,0);
+            assert(g.asleep() && g.frame().restPose==style);
+        }
+        g.perform(Scene::Run,area,300);g.play(Scene::Cheer);
+        assert(g.scene==Scene::Sleep && g.rate()==12);
+        g.toggleRest();
+        for(int i=0;i<120;++i)g.tick(1./60,area,300,0,0);
+        assert(!g.asleep() && g.scene==Scene::Idle);
+    }
+    g.toggleRest();g.play(Scene::Carry);g.release({1500,0},300);
+    g.toggleRest();
+    for(int i=0;i<300;++i)g.tick(1./60,area,300,0,0);
+    assert(g.scene==Scene::Idle && !g.asleep());
+    g.toggleRest();g.tick(.18,area,300,0,0);g.toggleRest();
+    g.tick(.2,area,300,0,0);assert(g.scene==Scene::Idle);
     g.play(Scene::Carry);
     g.release({1900,-1350},300);
     assert(g.flying());
@@ -370,7 +517,10 @@ void pixelChecks(Painter& artist) {
 void wardrobeChecks(Painter& artist) {
     static_assert(costumeFrom(0)==Costume::Classic && costumeFrom(1)==Costume::Idol &&
                   costumeFrom(2)==Costume::Nymph && costumeFrom(-1)==Costume::Idol &&
-                  costumeFrom(3)==Costume::Kitty && costumeFrom(4)==Costume::Wilis && costumeFrom(5)==Costume::Idol);
+                  costumeFrom(3)==Costume::Kitty && costumeFrom(4)==Costume::Wilis &&
+                  costumeFrom(5)==Costume::Chuqing && costumeFrom(6)==Costume::Idol && costumeFrom(7)==Costume::Tulip &&
+                  costumeFrom(8)==Costume::Idol && costumeCount==7 && int(Costume::Tulip)==7 &&
+                  costumes[6]==Costume::Tulip && costumeIndex(7)==6 && costumeIndex(6)==1);
     auto render=[&](int width,const Frame& pose) {
         std::vector<unsigned> pixels(width*width+1,0x12345678);
         Bitmap image(width,width,width*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(pixels.data()));
@@ -502,6 +652,45 @@ void wardrobeChecks(Painter& artist) {
         assert(region(329,106,10,blush)>14);
     }
     puts("PASS: Idol eyes, lips, mic, clip, cable, four wreath blossoms and heart at desktop sizes");
+    for(auto scene:{Scene::IdolEntry,Scene::IdolBloom}) {
+        assert(costumeScene(scene));
+        for(auto option:choices)assert(option.scene!=scene);
+        constexpr int width=168;
+        std::vector<unsigned> buffer(width*width);
+        Bitmap frame(width,width,width*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(buffer.data()));
+        Graphics ctx(&frame);ctx.ScaleTransform(float(width)/canvas,float(width)/canvas);
+        Garden role(25);role.pet.x=-850;role.pet.y=710;role.pet.roam=false;
+        role.play(scene);
+        role.tick(.13,area,width,0,0);
+        role.play(scene);
+        assert(role.frame().pose.age==0);
+        int frames=0;
+        float lastYaw=0,rotation=0;
+        while(role.scene==scene) {
+            Frame f=role.frame();
+            float t=float(f.pose.age);
+            auto rig=concert::pose(f,scene==Scene::IdolBloom,t);
+            float step=std::remainder(rig.yaw-lastYaw,360.f);
+            if(frames) {assert(std::abs(step)<11);rotation+=step;}
+            lastYaw=rig.yaw;
+            if(frames%12==0) {
+                artist.draw(ctx,f,buffer.data());
+                for(int x=0;x<width;++x)
+                    assert(!(buffer[x]|buffer[width*(width-1)+x]|buffer[x*width]|buffer[x*width+width-1]));
+            }
+            role.tick(1./60,area,width,0,0);
+            assert(++frames<=duration(scene)*60+2);
+        }
+        assert(role.scene==Scene::Idle && role.pet.x==-850 && role.pet.y==710);
+        if(scene==Scene::IdolEntry)assert(rotation>340 && rotation<365);
+        Frame finish{{Action::Idle,22,duration(scene)},scene};
+        artist.draw(ctx,finish,buffer.data());auto end=buffer;
+        finish.scene=Scene::Idle;artist.draw(ctx,finish,buffer.data());
+        assert(buffer==end);
+        role.play(scene);role.tick(.1,area,width,0,0);role.play(Scene::Carry);
+        assert(role.scene==Scene::Carry && role.pet.pose.action==Action::Carry);
+    }
+    puts("PASS: Idol turn, flower, bounds, idle handoff, replay and interruption");
     artist.costume(Costume::Nymph);
     const auto nymph=stand(n);
     int buttons[2]{},blonde=0,leaves=0;
@@ -1104,6 +1293,494 @@ void wilisChecks(Painter& artist) {
     std::fflush(stdout);
 }
 
+void nymphPerformance(Painter& artist) {
+    artist.pixelStyle(true);
+    artist.costume(Costume::Nymph);
+    Garden role(219,3);
+    role.nymph=true;role.pet.roam=false;
+    role.pet.x=-840;role.pet.y=301;
+    std::vector<double> ms;
+    for(int n:{168,189,252,504}){
+        std::vector<unsigned> px(n*n);
+        Bitmap image(n,n,n*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(px.data()));
+        Graphics g(&image);g.ScaleTransform(float(n)/canvas,float(n)/canvas);
+        auto render=[&](Frame f){
+            auto start=std::chrono::steady_clock::now();
+            artist.draw(g,f,px.data());
+            if(n==168 && nymphScene(f.scene))ms.push_back(std::chrono::duration<double,std::milli>(
+                std::chrono::steady_clock::now()-start).count());
+            int opaque=0,soft=0;
+            for(unsigned c:px){
+                unsigned a=c>>24;
+                assert(((c>>16)&255)<=a && ((c>>8)&255)<=a && (c&255)<=a);
+                opaque+=a>=224;soft+=a>4 && a<165;
+            }
+            assert(opaque>n*n/29);
+            for(int x=0;x<n;++x)
+                assert(!((px[x]|px[n*(n-1)+x]|px[x*n]|px[x*n+n-1])&0x80000000));
+            return soft;
+        };
+        for(Scene track:{Scene::NymphEntry,Scene::NymphSwing,Scene::NymphWard}) {
+            assert(costumeScene(track));
+            const double end=duration(track);
+            role.play(track);
+            int j=0;
+            while(role.scene==track){
+                if(j%(n==168?5:47)==0)render(role.frame());
+                role.tick(1./60,area,n,0,0);
+                assert(++j<=end*60+2);
+            }
+            assert(role.scene==Scene::Idle && role.pet.x==-840 && role.pet.y==301);
+            Frame tail{{Action::Idle,end+.5,end},track};
+            render(tail);auto last=px;
+            tail.scene=Scene::Idle;render(tail);
+            assert(px==last);
+        }
+        int haze=render({{Action::Idle,3.2,2.7},Scene::NymphWard});
+        assert(haze>n*n/20);
+        Frame walk{{Action::Idle,2.4,1.9},Scene::NymphEntry};
+        render(walk);auto back=px;
+        render({{Action::Idle,7.5,7},Scene::NymphSwing});
+        render(walk);assert(px==back);
+        if(n!=168)continue;
+        // Previewing a frame before the first desktop paint must not
+        // start a transition from an uninitialised live skeleton.
+        walk.live=true;render(walk);assert(px==back);
+        // At 7.1 s both fairies are on screen left and the wreath is on
+        // the other side. A clockwise turn must cross the rear at 12.24.
+        auto sample=[](Scene scene,float t){
+            NymphMotion s;Rig r;
+            summer::pose({{Action::Idle,t+.5,t},scene},r,s);
+            return std::make_pair(r,s);
+        };
+        auto [rear,s]=sample(Scene::NymphEntry,1.90f);
+        assert(rear.yaw>127 && rear.yaw<148 && rear.look<-34 && rear.caseScale==1);
+        auto [high,seat]=sample(Scene::NymphSwing,5.06f);
+        assert(seat.seat==1 && seat.kick>.9f && high.caseScale==0);
+        float reach[2]{};
+        for(int i=0;i<2;++i){
+            P hip{80+30.f*i,231,-3},knee{},cuff{};
+            float toes=0,heading=0;
+            summer::leg(seat,high,i,hip,knee,cuff,toes,heading);
+            assert(std::abs((cuff-knee).length()-80.f)<.2f);
+            P ankle=cuff+(cuff-knee).normal()*41;
+            P tip=ankle+Rotation(-toes).pitch(Rotation(heading).yaw({0,18,30}));
+            assert(tip.y>ankle.y && tip.z>ankle.z);
+            reach[i]=tip.y;
+        }
+        assert(reach[1]-reach[0]>30);
+        // At equal leg extension the free hem is still trailing the
+        // direction of travel. The waist must stay sewn to the bodice.
+        auto rising=sample(Scene::NymphSwing,.94f).second;
+        auto returning=sample(Scene::NymphSwing,1.42f).second;
+        assert(std::abs(rising.kick-returning.kick)<.001f);
+        assert(rising.trailing<0 && returning.trailing>0);
+        summer::SwingDrape before(rising,1),after(returning,1);
+        assert((before.point(2,-.97f,1)-after.point(2,-.97f,1)).length()>3);
+        P lastHem{};
+        for(int j=120;j<1908;++j) {
+            float age=j/120.f;
+            auto [rig,pose]=sample(Scene::NymphSwing,age);
+            summer::SwingDrape skirt(pose,age);
+            for(int layer=0;layer<3;++layer)
+                assert((skirt.point(layer,0,0)-P{95,200,20.36f}).length()<.001f);
+            auto hem=skirt.point(2,-1.07f,1);
+            if(j>120)assert((hem-lastHem).length()<6);
+            lastHem=hem;
+            P knees[2]{},ankles[2]{};
+            for(int i=0;i<2;++i){
+                P hip{80+30.f*i,231,-3},cuff{};
+                float pitch=0,yaw=0;
+                summer::leg(pose,rig,i,hip,knees[i],cuff,pitch,yaw);
+                ankles[i]=cuff+(cuff-knees[i]).normal()*41;
+                assert(std::abs((hip-knees[i]).length()-96)<.1f);
+                assert(std::abs((ankles[i]-knees[i]).length()-121)<.2f);
+                assert(skirt.point(1,0,1).z>knees[i].z+12);
+            }
+            assert(knees[1].x-knees[0].x>24 && ankles[1].x-ankles[0].x>18);
+        }
+        auto [held,catching]=sample(Scene::NymphSwing,9.8f);
+        assert(held.caseScale==0 && catching.grasp==1 && catching.hoop==1);
+        // Check the unwrapped turn and both wrists, including stops, at
+        // sub-frame intervals. Rendered pixels would quantize these checks.
+        for(Scene track:{Scene::NymphEntry,Scene::NymphSwing,Scene::NymphWard}){
+            P hand[2]{},previousStep[2]{};
+            float lastYaw=0;
+            for(int j=0;j<duration(track)*1000;++j){
+                auto [rig,pose]=sample(track,j*.001f);
+                if(j)assert(std::abs(std::remainder(rig.yaw-lastYaw,360.f))<1.45f);
+                lastYaw=rig.yaw;
+                for(int i=0;i<2;++i){
+                    P root{},elbow{},wrist{},fingers{};
+                    summer::arm(pose,rig,i,{95,208,0},root,elbow,wrist,fingers);
+                    P diff=wrist-hand[i];
+                    if(j>1)assert(diff.length()<1.1f && (diff-previousStep[i]).length()<.07f);
+                    if(pose.weight==1){
+                        assert(std::abs((elbow-root).length()-56)<.01f);
+                        assert(std::abs((wrist-elbow).length()-54)<.01f);
+                    }
+                    previousStep[i]=diff;hand[i]=wrist;
+                }
+            }
+        }
+        for(auto scene:{Scene::NymphEntry,Scene::NymphSwing,Scene::NymphWard}){
+            role.play(scene);role.pet.pose.age=2.25;
+            auto live=[&](){auto f=role.frame();f.live=true;render(f);};
+            live();role.play(Scene::Carry);live();
+            assert(role.scene==Scene::Carry);
+            role.play(Scene::Idle);
+            for(int i=0;i<6;++i){role.tick(.1,area,n,0,0);live();}
+            auto exitPose=px;render(role.frame());assert(px==exitPose);
+        }
+    }
+    Garden random(67);random.nymph=true;random.pet.roam=true;
+    int previous[2]{-10,-10};
+    for(int i=0;i<1536;++i){
+        random.play(Scene::Idle);
+        for(int j=0;j<96 && random.scene==Scene::Idle;++j)random.tick(.2,area,168,0,0);
+        assert(!costumeScene(random.scene) || nymphGesture(random.scene));
+        if(nymphGesture(random.scene)){
+            int& last=previous[random.scene==Scene::NymphSwing];
+            assert(i-last>3);last=i;
+        }
+    }
+    assert(previous[0]>0 && previous[1]>0);
+    std::sort(ms.begin(),ms.end());
+    std::printf("PASS: Nymph 3 tracks, replay, transitions, IK, 4 sizes, idle exclusions. 168 px median %.3f p95 %.3f ms\n",
+                ms[ms.size()/2],ms[ms.size()*95/100]);
+}
+
+void tulipChecks(Painter& artist){
+    static_assert(costumeScene(Scene::TulipEntry));
+    artist.pixelStyle(true);
+    artist.costume(Costume::Tulip);
+    constexpr int n=168;
+    std::vector<unsigned> pixels(n*n);
+    Bitmap image(n,n,n*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(pixels.data()));
+    Graphics g(&image);
+    g.ScaleTransform(float(n)/canvas,float(n)/canvas);
+    auto render=[&](Frame f){
+        artist.draw(g,f,pixels.data());
+        int count=0,highest=n;
+        for(int i=0;i<n*n;++i){
+            unsigned c=pixels[i],a=c>>24;
+            assert((c&255)<=a && (c>>8&255)<=a && (c>>16&255)<=a);
+            if(a>127){highest=std::min(highest,i/n);++count;}
+        }
+        for(int i=0;i<n;++i)
+            assert(!((pixels[i]|pixels[n*i]|pixels[n*(n-1)+i]|pixels[n*i+n-1])&0x80000000));
+        assert(count>800);
+        return highest;
+    };
+    const auto top=render({{},Scene::Still});
+    const auto portrait=pixels;
+    artist.costume(Costume::Chuqing);
+    artist.draw(g,{{},Scene::Still},pixels.data());
+    assert(pixels!=portrait);
+    artist.costume(Costume::Tulip);
+    render({{},Scene::Still});assert(pixels==portrait);
+    // Pale wing on the viewer's right, over a white desktop at 200% and
+    // 144 DPI. Count visible pixels past the cuff through a full beat.
+    {
+        constexpr int edge=504;
+        std::vector<unsigned> buf(edge*edge);
+        Bitmap window(edge,edge,edge*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(buf.data()));
+        Graphics view(&window);
+        view.ScaleTransform(float(edge)/canvas,float(edge)/canvas);
+        for(int beat=0;beat<12;++beat){
+            double t=beat/27.;
+            artist.draw(view,{{Action::Idle,t+.5,t,0,0,1},Scene::Idle},buf.data());
+            int visible=0,rim=0;
+            for(int y=195;y<236;++y)for(int x=286;x<321;++x){
+                unsigned c=buf[y*edge+x];
+                int contrast=int(c>>24)-int(c>>16&255);
+                visible+=contrast>=12;
+                rim+=contrast>=45;
+            }
+            assert(visible>60 && rim>18);
+        }
+    }
+    Garden a(885);
+    a.pet.roam=false;a.pet.x=-480;a.pet.y=460;
+    const auto scene=Scene::TulipEntry;
+    auto pose=[&](int frame){
+        a.play(scene);a.pet.pose.age=(frame-30)/30.;
+        return render(a.frame());
+    };
+    // The original eye squeeze lasts two source frames. The kneel and
+    // the closer view must both be distinguishable at desktop scale.
+    assert(pose(163)>top+25);
+    assert(pose(367)<top);
+    auto open=pixels;pose(371);assert(open!=pixels);
+    for(double age:{.8,4.43,8.3,13.21}){
+        a.play(scene);a.pet.pose.age=age;
+        auto live=[&]{auto f=a.frame();f.live=true;render(f);};
+        live();a.play(Scene::Carry);live();
+        assert(a.pet.pose.action==Action::Carry);
+        a.play(scene);live();assert(a.pet.pose.age==0);
+        a.tick(.1,area,n,0,0);live();a.play(scene);live();
+    }
+    int frame=0;
+    while(a.scene==scene){
+        if(frame%4==0)render(a.frame());
+        a.tick(1./60,area,n,0,0);
+        assert(++frame<904);
+    }
+    assert(frame>=900 && a.scene==Scene::Idle && a.pet.x==-480 && a.pet.y==460);
+    render(a.frame());
+    a.pet.roam=true;
+    for(int i=0;i<200;++i){
+        a.play(Scene::Idle);a.pet.pose.age=100;
+        a.tick(1./60,area,n,0,0);assert(a.scene!=scene);
+    }
+    // The near-side shot at 34.47 s shows a short convex nose and
+    // a visible neck between the low bun and the shoulder. Check both
+    // profiles in canvas coordinates before the exterior stroke is added.
+    {
+        constexpr int size=900;
+        Model m;
+        Bitmap ref(L"resources/garden/emma.png");m.init(ref);
+        std::vector<unsigned> plain(Model::tulipWidth*Model::tulipHeight,0xffe5cf);
+        m.detailMap=plain.data();
+        PixelArt style;style.skin=Costume::Tulip;
+        // Long reference, 30 fps. The hand waits at the cheek, closes
+        // on the stationary stem and sweeps across before coming up.
+        auto pickingHand=[&](int sourceFrame){
+            double time=(sourceFrame-30)/30.;
+            Frame f{{Action::Idle,time,time,0,0,1},Scene::TulipEntry};
+            style.begin(n);
+            m.draw(g,solve(f),f,float(style.resolution()),style.source.data(),{},&style);
+            return m.grip[0];
+        };
+        auto cheek=pickingHand(132),stem=pickingHand(150);
+        assert(cheek.y<735 && stem.y>845 && stem.x<310);
+        for(int j=151;j<=153;++j)assert((pickingHand(j)-stem).length()<1);
+        auto lap=pickingHand(165),sweep=pickingHand(191),lift=pickingHand(200);
+        assert(lap.x>stem.x+80 && sweep.x>lap.x+75 && sweep.y>845);
+        assert(lift.y<sweep.y-100 && lift.x<m.grip[1].x-20);
+        assert(pickingHand(210).y<465);
+        Frame still{{},Scene::Still};
+        for(int d:{-1,1}){
+            Rig r=solve(still);
+            r.yaw+=d<0?-90.f:78.f;
+            style.begin(size);
+            m.draw(g,r,still,float(size),style.source.data(),{},&style);
+            auto boundary=[&](int y) {
+                for(int dx=92;dx>43;--dx){
+                    auto p=style.samples[y*size+445+dx*d];
+                    if(p==PixelArt::Face || p==PixelArt::Jaw)return dx;
+                }
+                return -1;
+            };
+            int tip=boundary(260),bridge=boundary(252),lip=boundary(273);
+            assert(tip>=62 && tip<=75 && bridge>0 && lip>0);
+            assert(tip>bridge+2 && tip>lip+3);
+            for(int y=298;y<=309;++y){
+                int neck=0;
+                for(int x=400;x<490;++x)neck+=style.samples[y*size+x]==PixelArt::Neck;
+                assert(neck>=18 && neck<=35);
+            }
+        }
+    }
+    std::puts("PASS: Tulip portrait, both profiles, neck, wing contrast, kneel, spin, offering, replay, drag, idle and switch");
+}
+
+void chuqingChecks(Painter& artist) {
+    artist.costume(Costume::Chuqing);
+    // Register the 33.40 s hat pose in full canvas coordinates. The
+    // 44.02 s shadow is short and returns below the tip, never a stripe
+    // up to the brow. Sample patches instead of a single texel.
+    {
+        constexpr int side=1200;
+        std::vector<unsigned> pixels(side*side);
+        Bitmap view(side,side,side*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(pixels.data()));
+        Graphics portrait(&view);
+        portrait.ScaleTransform(float(side)/canvas,float(side)/canvas);
+        artist.draw(portrait,{{Action::Idle,1.55,1.05,0,0,1},Scene::ChuqingChase},pixels.data());
+        auto value=[&](int x,int y){
+            int sum=0;
+            for(int b=y-1;b<=y+1;++b)for(int a=x-1;a<=x+1;++a){
+                unsigned c=pixels[b*side+a];
+                assert((c>>24)==255);
+                sum+=((c>>16)&255)+2*((c>>8)&255)+(c&255);
+            }
+            return sum/36;
+        };
+        int bridge=value(555,266),shade=value(555,281),tip=value(563,281),base=value(563,286);
+        assert(bridge>shade+35 && tip>shade+40 && tip>base+35 && value(563,295)>base+28);
+        // The standing qipao slopes from the pearls to the upper arm
+        // (55.95 s). An independent round sleeve cap reverses this slope.
+        artist.draw(portrait,{{Action::Idle,.5,0,0,0,1},Scene::Still},pixels.data());
+        auto shoulder=[&](int x){
+            int y=350;
+            while(y<410 && !pixels[y*side+x])++y;
+            assert(y<395);
+            for(int row=y+1;row<=410;++row)assert(pixels[row*side+x]);
+            return y;
+        };
+        for(int d:{-1,1}){
+            int inner=shoulder(593+d*51);
+            int mid=shoulder(593+d*63),outer=shoulder(593+d*75);
+            assert(inner+1<mid && mid+3<outer && outer-inner<24);
+        }
+        // The 34.80 s silhouette recedes below the lip. A warm shadow
+        // follows the chin and opens out again towards the collar.
+        artist.draw(portrait,{{Action::Idle,2.95,2.45,0,0,1},Scene::ChuqingChase},pixels.data());
+        auto jawEdge=[&](int y){
+            int x=680;
+            while(x>630 && !pixels[y*side+x])--x;
+            return x;
+        };
+        int lip=jawEdge(286),chin=jawEdge(301);
+        assert(chin+3<lip && chin+12>lip && jawEdge(311)<chin);
+        int cheek=value(631,292),under=value(631,311);
+        assert(cheek-under>26 && cheek-under<57 && value(626,324)>under+27);
+        // The raised sleeve must leave the green binding visible from
+        // the lower clasp to the armhole. Allow small gaps for the leaves.
+        int visibleRows=0;
+        for(int y=406;y<=428;++y){
+            int green=0;
+            for(int x=545;x<=569;++x){
+                unsigned c=pixels[y*side+x];
+                int g=(c>>8)&255;
+                if(g>int((c>>16)&255)+12 && g>int(c&255)+7)++green;
+            }
+            if(green>=3)++visibleRows;
+        }
+        assert(visibleRows>=20);
+        // At 35.25 s the lip and chin turn together. Keep the slight
+        // setback below the lip, then round the underside into the neck.
+        artist.draw(portrait,{{Action::Idle,3.40,2.90,0,0,1},Scene::ChuqingChase},pixels.data());
+        int retreat=jawEdge(286)-jawEdge(301);
+        assert(retreat>=4 && retreat<=8 && jawEdge(311)<jawEdge(301));
+        // The painted figure is pale ochre above the balustrade at
+        // 8.13 s in the film. Sample the face and hat, above the gold
+        // stonework which reaches the centre by 8.46 s.
+        auto pigment=[&](double age){
+            artist.draw(portrait,{{Action::Idle,age+.5,age,0,0,1},Scene::ChuqingEntry},pixels.data());
+            int ochre=0,ink=0;
+            for(int y=526;y<628;y+=3)for(int x=640;x<751;x+=3) {
+                unsigned c=pixels[y*side+x];
+                assert(c>>24);
+                int red=(c>>16)&255,blue=c&255;
+                ochre+=red-blue>85;
+                ink+=red<157;
+            }
+            assert(ink<110);
+            return ochre;
+        };
+        int figure=pigment(5.13),rail=pigment(5.46);
+        assert(figure>500 && rail<100);
+    }
+    constexpr int n=168;
+    std::vector<unsigned> px(n*n);
+    Bitmap image(n,n,n*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(px.data()));
+    Graphics g(&image);
+    g.ScaleTransform(float(n)/canvas,float(n)/canvas);
+    auto render=[&](Frame f){
+        artist.draw(g,f,px.data());
+        int opaque=0;
+        for(int i=0;i<n*n;++i){
+            assert(!px[i] || (px[i]>>24)==255);
+            opaque+=px[i]!=0;
+        }
+        for(int x=0;x<n;++x)assert(!(px[x]|px[n*(n-1)+x]|px[x*n]|px[x*n+n-1]));
+        return opaque;
+    };
+    assert(render({{},Scene::Still})>1850);
+    auto portrait=px;
+    artist.costume(Costume::Wilis);render({{},Scene::Still});assert(px!=portrait);
+    artist.costume(Costume::Chuqing);render({{},Scene::Still});assert(px==portrait);
+    Garden role(648);role.chuqing=true;role.pet.roam=false;
+    role.pet.x=-518;role.pet.y=474;
+    float peak=0,accel=0;
+    for(Scene s:{Scene::ChuqingEntry,Scene::ChuqingBreeze,Scene::ChuqingChase}){
+        role.play(s);role.tick(.13,area,n,0,0);role.play(s);
+        assert(role.frame().pose.age==0);
+        role.play(Scene::Carry);assert(role.pet.pose.action==Action::Carry);
+        role.play(s);
+        int count=0;
+        while(role.scene==s){
+            if(count%4==0)assert(render(role.frame())>16);
+            role.tick(1./30,area,n,0,0);
+            ++count;
+            assert(count<=duration(s)*30+2);
+        }
+        assert(role.scene==Scene::Idle && count>=int(duration(s)*30));
+        assert(role.pet.x==-518 && role.pet.y==474);
+        P last[7]{},speed[7]{};
+        for(int j=0;j<=int(duration(s)*1000);++j){
+            float a=j*.001f;
+            float t=s==Scene::ChuqingEntry?a:-1.f,b=s==Scene::ChuqingBreeze?a:-1.f,c=s==Scene::ChuqingChase?a:-1.f;
+            Frame f{{Action::Idle,a,a},s};
+            auto r=drizzle::pose(f,solve(f),t,b,c);
+            P p[7]{};
+            for(int i=0;i<2;++i){
+                P shoulder{};
+                drizzle::arms(r,i,t,b,c,a,shoulder,p[3*i],p[3*i+1],p[3*i+2]);
+                assert(std::abs((p[3*i]-shoulder).length()-58)<.03f);
+                assert(std::abs((p[3*i+1]-p[3*i]).length()-56)<.03f);
+            }
+            auto hat=drizzle::hat(r,c);
+            if(t>=8.8f && t<16.17f) {
+                // Same contact point as the rendered palm. Check the
+                // shaft segment and the sloping paper separately.
+                auto grip=drizzle::lerp(p[1],p[2],.745f);
+                auto canopy=drizzle::parasol(r,grip,t);
+                auto clear=[&](P center,float radius) {
+                    P v=center-grip;
+                    float z=v.dot(canopy.axis),length=canopy.length*canopy.scale;
+                    float projection=std::clamp(z,-19*canopy.scale,length);
+                    assert((v-canopy.axis*projection).length()>radius+2.1f);
+                    float radial=(v-canopy.axis*z).length(),axial=length-z;
+                    float u=std::clamp((radial*canopy.radius+axial*canopy.drop)/(157*157),0.f,canopy.scale);
+                    float x=radial-u*canopy.radius,y=axial-u*canopy.drop;
+                    assert(x*x+y*y>(radius+4)*(radius+4));
+                };
+                clear(drizzle::head(r,{0,-44,1}),44);
+                clear(hat.center-hat.y*21,43);
+                for(const auto& bloom:drizzle::hatFlowers)
+                    clear(hat.at(bloom.p),1.1f*bloom.radius);
+                clear(drizzle::waist(r)+P{0,-61,0},29);
+                clear(drizzle::waist(r)+P{0,-29,0},28);
+                for(int sector=0;sector<48;++sector){
+                    float angle=sector*.130899694f,x=std::sin(angle),z=std::cos(angle);
+                    for(float radius:{41.f,50.f,59.f,68.f,72.25f}) {
+                        float lift=drizzle::brimLift(radius,x,z);
+                        clear(hat.at({radius*x,6+lift,radius*z}),10);
+                    }
+                }
+            }
+            p[6]=hat.at({60,0,0});
+            assert(std::abs(hat.z.length()-1)<.001f && std::abs(hat.x.dot(hat.z))<.001f);
+            for(int i=0;i<7;++i) {
+                P next=Rotation(r.yaw).yaw(p[i]-P{95,208,0});
+                P delta=next-last[i];
+                if(j>0)peak=std::max(peak,delta.length());
+                if(j>1)accel=std::max(accel,(delta-speed[i]).length());
+                last[i]=next;speed[i]=delta;
+            }
+        }
+    }
+    assert(peak<1 && accel<.11f);
+    Garden random(28);random.chuqing=true;random.pet.roam=true;
+    random.pet.x=-600;random.pet.y=400;
+    int prev[]{-10,-10};
+    for(int i=0;i<768;++i) {
+        random.play(Scene::Idle);
+        for(int k=0;k<96 && random.scene==Scene::Idle;++k)random.tick(.2,area,n,0,0);
+        assert(random.scene!=Scene::ChuqingEntry);
+        if(chuqingGesture(random.scene)) {
+            int& at=prev[random.scene==Scene::ChuqingChase];
+            assert(i-at>3);
+            at=i;
+        }
+    }
+    assert(prev[0]>=0 && prev[1]>=0);
+    std::printf("PASS: Chuqing, 3 tracks, replay, drag, automatic choices, 1 ms step %.4f, second difference %.4f\n",peak,accel);
+    std::fflush(stdout);
+}
+
 void frames(Painter& artist,bool pixel=false,bool checkNeck=false,bool sparkles=false) {
     constexpr int size=300;
     std::vector<unsigned> pixels(size*size);
@@ -1160,7 +1837,7 @@ void frames(Painter& artist,bool pixel=false,bool checkNeck=false,bool sparkles=
     artist.reset();assert(!artist.custom());
 }
 }
-int main() {
+int main(int argc,char** argv) {
     _set_abort_behavior(0,_WRITE_ABORT_MSG|_CALL_REPORTFAULT);
     _set_error_mode(_OUT_TO_STDERR);
     behavior();
@@ -1171,20 +1848,32 @@ int main() {
     ULONG_PTR token;
     assert(GdiplusStartup(&token,&input,nullptr)==Ok);
     {
+        seatedVolume();
+        deskContact();
         Painter artist(L"resources/garden/emma.png");
         assert(artist.ready());
-        costume(artist);
-        frames(artist);
-        pixelChecks(artist);
-        frames(artist,true,true);
-        wardrobeChecks(artist);
-        frames(artist,true,true);
-        artist.costume(Costume::Idol);
-        frames(artist,true,true);
-        kittyChecks(artist);
-        frames(artist,true,true);
-        wilisChecks(artist);
-        frames(artist,true,true,true);
+        if(argc==2 && std::strcmp(argv[1],"nymph")==0){
+            nymphPerformance(artist);
+        }else if(argc==2 && std::strcmp(argv[1],"tulip")==0){
+            tulipChecks(artist);
+        }else if(argc!=2 || std::strcmp(argv[1],"rest")!=0){
+            costume(artist);
+            frames(artist);
+            pixelChecks(artist);
+            frames(artist,true,true);
+            wardrobeChecks(artist);
+            frames(artist,true,true);
+            artist.costume(Costume::Idol);
+            frames(artist,true,true);
+            kittyChecks(artist);
+            frames(artist,true,true);
+            wilisChecks(artist);
+            frames(artist,true,true,true);
+            nymphPerformance(artist);
+            chuqingChecks(artist);
+            tulipChecks(artist);
+        }
+        floatingSleep(artist);
     }
     GdiplusShutdown(token);
 }

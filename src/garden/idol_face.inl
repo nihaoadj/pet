@@ -1,3 +1,22 @@
+// The path coordinate is in head units, independent of camera angle.
+// Keep the grooves quiet on the smaller sampling grids.
+constexpr unsigned idolFibre=0x1000013;
+unsigned idolFibreColor(float along,float accent,float glow,int grid) {
+    float twist=std::cos(along*.60f);
+    float light=glow+(.052f*twist-.105f*twist*twist)*smooth((grid-220.f)/340);
+    unsigned dark=0x722b57,mid=0xdb7fa7,high=0xffc5dd;
+    if(accent>.01f) {
+        mid=mixRGB(mid,0xf9bf79,accent);
+        high=mixRGB(high,0xfff4bb,accent);
+    } else if(accent<-.01f) {
+        mid=mixRGB(mid,0x8cadd1,-accent);
+        high=mixRGB(high,0xd2faff,-accent);
+    }
+    unsigned rgb=mixRGB(dark,mid,light*1.79f);
+    rgb=mixRGB(rgb,high,(light-.56f)*2.32f);
+    return mixRGB(rgb,0xfff0ff,(light-1.f)*3);
+}
+
 // Coordinates are in the 384 x 320 window at (448,32) in the 81 s frame.
 // The 61.5 s close-up resolves the thread colour and the two different
 // button inserts. Keep their contours readable at desktop pixel sizes.

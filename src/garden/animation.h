@@ -3,6 +3,7 @@
 #include "../drag.h"
 #include "locomotion.h"
 #include "feeding.h"
+#include "study.h"
 #include <array>
 #include <iterator>
 
@@ -10,8 +11,22 @@ namespace garden {
 enum class Scene {
     Idle, Still, Nod, Puzzled, Beckon, Photo, Forward, Kiss, Call, Mourn, Cheer, Think, Shy, Bow,
     Sparkler, Lantern, Dance, Toolbox, Walk, Run, Jump, Wave, Sleep, Read, Gift,
-    Lookout, Carry, Toss, Slide, Land, KittyEntry, WilisBloom, Offer, Eat, Withdraw, Present, Accept
+    Lookout, Carry, Toss, Slide, Land, KittyEntry, WilisBloom, Offer, Eat, Withdraw, Present, Accept, Retract, Stretch, Yawn,
+    ChuqingEntry, ChuqingBreeze, ChuqingChase, IdolEntry, IdolBloom,
+    NymphEntry, NymphSwing, NymphWard, TulipEntry
 };
+constexpr bool nymphGesture(Scene s) {return s==Scene::NymphSwing || s==Scene::NymphWard;}
+constexpr bool nymphScene(Scene s) {return s==Scene::NymphEntry || nymphGesture(s);}
+constexpr bool idolScene(Scene s) {
+    return s==Scene::IdolEntry || s==Scene::IdolBloom;
+}
+constexpr bool chuqingGesture(Scene s) {
+    return s==Scene::ChuqingBreeze || s==Scene::ChuqingChase;
+}
+constexpr bool costumeScene(Scene s) {
+    return s==Scene::KittyEntry || s==Scene::WilisBloom || s==Scene::ChuqingEntry || chuqingGesture(s) ||
+           idolScene(s) || nymphScene(s) || s==Scene::TulipEntry;
+}
 enum class Status { Idle, Working, Done };
 enum class Pace { Quiet=-1, Normal=0, Lively=1 };
 struct Choice { Scene scene; const wchar_t* label; Pace pace=Pace::Normal; };
@@ -55,10 +70,26 @@ inline double duration(Scene s) {
     case Scene::Dance: return 5.6;
     case Scene::KittyEntry: return 5.42;
     case Scene::WilisBloom: return 10.4;
+    case Scene::NymphEntry: return 8.6;
+    case Scene::NymphSwing: return 18.8;
+    case Scene::NymphWard: return 5.8;
+    case Scene::TulipEntry: return 15.0;
+    case Scene::ChuqingEntry: return 17.6;
+    case Scene::ChuqingBreeze: return 5.8;
+    case Scene::ChuqingChase: return 17.6;
+    case Scene::IdolEntry: return 13.6;
+    case Scene::IdolBloom: return 19.2;
+    case Scene::Stretch: return 3.12;
+    case Scene::Yawn: return 3.6;
+    case Scene::Retract: return .92;
     case Scene::Accept: return feeding::acceptTime;
     case Scene::Withdraw: return feeding::retreat;
     default: return 0;
     }
+}
+enum class RestPose { Standing, Seated, Desk };
+constexpr double settleTime(RestPose p){
+    return p==RestPose::Desk?2.55:p==RestPose::Seated?1.64:.93;
 }
 struct Frame {
     Pose pose;
@@ -66,10 +97,18 @@ struct Frame {
     bool studying=false;
     float strideScale=1;
     feeding::Serving serving{};
-    bool focused=false;
+    bool focused=false,live=false;
+    study::Pose studyPose{};
+    RestPose restPose=RestPose::Standing;
     bool feedingNow() const {return scene==Scene::Offer || scene==Scene::Eat || scene==Scene::Withdraw ||
-        scene==Scene::Present || scene==Scene::Accept;}
+        scene==Scene::Present || scene==Scene::Accept || scene==Scene::Retract;}
     feeding::Motion meal() const {
+        if(scene==Scene::Retract){
+            auto m=feeding::present(1.5f,false,false);
+            m.serve=1-feeding::ease(float(pose.age)/.58f);
+            m.size=m.amount=m.hold=m.reach=1-feeding::ease(float(pose.age)/float(duration(scene)));
+            return m;
+        }
         if(scene==Scene::Present || scene==Scene::Accept)
             return feeding::present(float(pose.age),scene==Scene::Accept,serving.food==Food::Cake);
         return feeding::sample(serving,float(pose.age),scene==Scene::Eat,scene==Scene::Withdraw);
@@ -95,6 +134,8 @@ class Garden {
     unsigned seed;
     std::array<Scene,3> recent{};
     double rest,remaining=0;
+    RestPose restPose=RestPose::Standing;
+    bool rested=false,waking=false,restRequested=false;
     float strideScale=1;
     unsigned lines[3]{};
     double random() {
@@ -104,18 +145,28 @@ class Garden {
     // Called only at the end of an idle period. A bounded weighted draw
     // keeps every eligible gesture possible without retries or allocations.
     Scene choose() {
-        unsigned weights[std::size(choices)]{};
+        // Reserve full entrances for a skin change or explicit replay.
+        const Scene gestures[]{nymph?Scene::NymphWard:Scene::ChuqingBreeze,
+                               nymph?Scene::NymphSwing:Scene::ChuqingChase};
+        constexpr unsigned gestureWeights[]{4,2};
+        unsigned weights[std::size(choices)+std::size(gestures)]{};
+        auto recentScene=[&](Scene s){return std::find(recent.begin(),recent.end(),s)!=recent.end();};
         unsigned total=0;
         for(size_t i=0;i<std::size(choices);++i) {
             const auto& option=choices[i];
-            if(option.scene==Scene::Idle || option.scene==Scene::Still ||
-               std::find(recent.begin(),recent.end(),option.scene)!=recent.end())continue;
+            if(option.scene==Scene::Idle || option.scene==Scene::Still || recentScene(option.scene))continue;
             weights[i]=unsigned(9+(2*activity-7)*int(option.pace));
             total+=weights[i];
         }
+        if(chuqing || nymph)for(size_t i=0;i<std::size(gestures);++i) {
+            if(recentScene(gestures[i]))continue;
+            weights[std::size(choices)+i]=gestureWeights[i];
+            total+=gestureWeights[i];
+        }
         unsigned pick=unsigned(random()*total);
-        for(size_t i=0;i<std::size(choices);++i) {
+        for(size_t i=0;i<std::size(weights);++i) {
             if(pick<weights[i]) {
+                if(i>=std::size(choices))return gestures[i-std::size(choices)];
                 auto s=choices[i].scene;
                 return blueFlowers && s==Scene::Dance?Scene::WilisBloom:s;
             }
@@ -124,12 +175,14 @@ class Garden {
         return Scene::Idle;
     }
     void finish() {
-        play(status==Status::Working ? Scene::Read : Scene::Idle);
+        play(restRequested?Scene::Sleep:status==Status::Working?Scene::Read:Scene::Idle);
     }
 public:
     Pet pet;
     feeding::Serving serving{};
-    bool blueFlowers=false,focused=false;
+    bool blueFlowers=false,chuqing=false,nymph=false,focused=false;
+    study::Player student;
+    bool groupStudy=false;
     Scene scene=Scene::Idle;
     Status status=Status::Idle;
     explicit Garden(unsigned id,unsigned slot=0)
@@ -141,11 +194,25 @@ public:
     const wchar_t* temperament() const {
         return activity<=2?L"安静":activity>=5?L"活泼":L"悠闲";
     }
-    Frame frame() const { return {pet.pose,scene,(focused || status==Status::Working) && scene==Scene::Read,strideScale,serving,focused}; }
+    Frame frame() const { return {pet.pose,scene,(focused || status==Status::Working) && scene==Scene::Read,strideScale,serving,focused,false,student.p,restPose}; }
+    // Carry, toss and landing temporarily own the pose, not the wake state.
+    bool asleep()const{return restRequested || scene==Scene::Sleep;}
+    void toggleRest(){
+        if(restRequested && scene!=Scene::Sleep){restRequested=false;return;}
+        if(scene==Scene::Sleep){
+            pet.pose.age=std::min(pet.pose.age,settleTime(restPose));
+            restRequested=false;waking=true;
+            return;
+        }
+        int pick=int(random()*(rested?2:3));
+        if(rested && pick>=int(restPose))++pick;
+        restPose=RestPose(pick);rested=true;restRequested=true;
+        play(Scene::Sleep);
+    }
     bool flying() const { return scene==Scene::Toss || scene==Scene::Slide; }
-    bool occupied() const { return flying() || scene==Scene::Carry || scene==Scene::Sleep ||
+    bool occupied() const { return flying() || scene==Scene::Carry || asleep() ||
         scene==Scene::Still || scene==Scene::Offer || scene==Scene::Eat || scene==Scene::Withdraw ||
-        scene==Scene::Present || scene==Scene::Accept; }
+        scene==Scene::Present || scene==Scene::Accept || scene==Scene::Retract; }
     bool canFeed() const {return !occupied() && scene!=Scene::Jump && scene!=Scene::Land;}
     bool offer() {
         if(!canFeed())return false;
@@ -175,12 +242,15 @@ public:
         return true;
     }
     void play(Scene next) {
+        if(restRequested && next!=Scene::Sleep && next!=Scene::Carry)return;
+        waking=false;
         strideScale=1;
         scene=next;
         // Manual gestures are always honored, but the automatic picker
         // remembers them too. Landing and sleeping never evict a gesture.
         auto remembered=next==Scene::WilisBloom?Scene::Dance:next;
-        if(remembered>=Scene::Nod && remembered<=Scene::Lookout && remembered!=Scene::Sleep && remembered!=recent[0])
+        if((chuqingGesture(remembered) || nymphGesture(remembered) || (remembered>=Scene::Nod && remembered<=Scene::Lookout &&
+           remembered!=Scene::Sleep)) && remembered!=recent[0])
             recent={remembered,recent[0],recent[1]};
         Action action=Action::Idle;
         switch (next) {
@@ -196,6 +266,7 @@ public:
         pet.start(action);
     }
     void perform(Scene next,const Area& a,int size) {
+        if(restRequested)return;
         play(next);
         if (next==Scene::Run || next==Scene::Walk) {
             pet.perform(pet.pose.action,a,size);
@@ -225,15 +296,22 @@ public:
         last=(last+1+unsigned(random()*(count-1)))%count;
         return list[last];
     }
-    void notify(Status next) {
+    void notify(Status next,double validFor=1800) {
         status=next;
-        remaining=next==Status::Working ? 1800 : next==Status::Done ? 5 : 0;
+        remaining=next==Status::Working ? validFor : next==Status::Done ? std::min(5.,validFor) : 0;
         if (!occupied()) play(next==Status::Working?Scene::Read:next==Status::Done?Scene::Gift:Scene::Idle);
     }
     int rate() const {
         if (flying() || scene==Scene::Carry || scene==Scene::Jump) return Pet::motionFps;
         if (scene==Scene::Idle) return 30;
-        if (scene==Scene::Sleep && pet.pose.age>.6) return 12;
+        if(scene==Scene::Sleep)return waking || pet.pose.age<settleTime(restPose)?60:12;
+        if(scene==Scene::Read && focused && student.p.active){
+            const auto& p=student.p;
+            if(pet.pose.age<1 || p.open<1 || p.finish>0 || p.startle>0 || (p.sit>0 && p.sit<1))return 60;
+            if(p.paused && !student.diary)return 12;
+            if(groupStudy && p.mode!=study::Book && p.mode!=study::Cards)return 30;
+            return p.fast()?60:30;
+        }
         if (scene==Scene::Read && pet.pose.age>1. && (focused || status==Status::Working)) return 30;
         if (scene==Scene::Eat && frame().meal().resting) return 30;
         if (scene==Scene::Offer && pet.pose.age>.6 && !serving.selected) return 30;
@@ -243,7 +321,17 @@ public:
     }
     void tick(double dt,const Area& a,int size,double dx,double dy) {
         dt=std::clamp(dt,0.,.2);
+        if(focused && scene==Scene::Read)student.tick(float(dt));
         if (remaining>0 && (remaining-=dt)<=0) notify(Status::Idle);
+        if(scene==Scene::Sleep){
+            double age=pet.pose.age;
+            pet.advancePose(dt,dx,dy);
+            // Run the same joint track backwards, including a mid-reach wake.
+            double pace=restPose==RestPose::Standing?1.42:1.12+.54*std::clamp((age-1.)/.45,0.,1.);
+            pet.pose.age=waking?age-pace*dt:std::min(age+dt,settleTime(restPose));
+            if(waking && pet.pose.age<=0)finish();
+            return;
+        }
         if(scene==Scene::Offer)serving.track(float(dx),float(dy),float(dt));
         if(scene==Scene::Walk||scene==Scene::Run) {
             bool run=scene==Scene::Run;

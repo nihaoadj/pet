@@ -4,9 +4,10 @@
 #include <cstring>
 
 namespace garden::companion {
-enum class Load { Loaded, Fresh, Busy, Invalid, Error };
+enum class Load { Loaded, Fresh, Busy, Invalid, Newer, Error };
 
 class Store {
+    friend class Archive;
     HANDLE lock=INVALID_HANDLE_VALUE;
     bool writable=false;
     std::wstring file,temp;
@@ -47,7 +48,7 @@ class Store {
         return value;
     }
     static std::string encode(const State& s) {
-        Output out{"EMMA02"};
+        Output out{"EMMA04"};
         out.put(uint32_t(s.level.size()));
         for(wchar_t digit:s.level)out.bytes.push_back(char(digit));
         out.put(s.xp);out.put(s.satiety);out.put(s.firstDay);out.put(uint32_t(s.drainMs));
@@ -57,6 +58,8 @@ class Store {
         out.put(s.touchDay);out.put(s.touchCount);
         out.wide(s.lastGiftUtc);out.wide(s.lastSeenUtc);out.wide(s.lastCareUtc);out.wide(s.lastSocialUtc);
         out.put(s.recipe);out.put(s.favoredRecipe);out.bytes+=s.favorites.to_string();
+        out.put(s.lastMinutes);out.put(s.focusCarry);out.put(s.allowSlacking);
+        out.wide(s.totalFocusMs);
         out.put(uint32_t(s.days.size()));
         for(const auto& day:s.days){
             out.put(day.day);out.put(uint32_t(day.entries.size()));
@@ -69,13 +72,15 @@ class Store {
         out.put(checksum(out.bytes));
         return std::move(out.bytes);
     }
-    static bool decode(std::string& bytes,State& dest){
+    static bool decode(std::string bytes,State& dest){
         if(bytes.size()<10)return false;
         Input in{bytes,bytes.size()-4};
         auto stamp=in.get();
         bytes.resize(bytes.size()-4);
         if(stamp!=checksum(bytes))return false;
-        bool recipes=bytes.compare(0,6,"EMMA02")==0;
+        const bool timed=bytes.compare(0,6,"EMMA04")==0;
+        const bool study=timed || bytes.compare(0,6,"EMMA03")==0;
+        bool recipes=study || bytes.compare(0,6,"EMMA02")==0;
         if(!recipes && bytes.compare(0,6,"EMMA01")!=0)return false;
         in.pos=6;
         State s;
@@ -102,6 +107,11 @@ class Store {
                 s.favorites[j-1]=b=='1';
             }
         }
+        if(study){
+            s.lastMinutes=in.get(180);s.focusCarry=in.get(24);s.allowSlacking=in.get(1)!=0;
+            if(!s.lastMinutes)return false;
+        }
+        if(timed)s.totalFocusMs=in.wide();
         const auto days=in.get(30);
         for(unsigned d=0;d<days;++d){
             Day day{int(in.get(INT_MAX)),{}};
@@ -111,11 +121,18 @@ class Store {
             for(unsigned j=0;j<rows;++j){
                 auto k=Kind(in.get(uint32_t(Kind::ReunionGift)));
                 bool food=k==Kind::Meal||k==Kind::Gift||k==Kind::ReunionGift;
-                Entry e{k,int(in.get(food?7:k==Kind::Touch?2:9)),int(in.get(124)),{},in.get()};
+                Entry e{k,int(in.get(food?7:k==Kind::Touch?2:k==Kind::Focus && study?180:9)),int(in.get(124)),{},in.get()};
                 auto participants=in.get(8);
                 if(!e.count||!participants)return false;
-                while(participants--)e.costumes.push_back(int(in.get(4)));
+                while(participants--){
+                    // Diary IDs are historical facts, not active menu indices.
+                    e.costumes.push_back(int(in.get(INT_MAX)));
+                }
                 if(!in.valid)return false;
+                // Older saves only kept durations in the rolling diary.
+                // A missing duration denotes the original 25-minute session.
+                if(!timed && e.kind==Kind::Focus)
+                    s.addFocusTime(60000ULL*(e.detail?e.detail:25)*e.count);
                 day.entries.push_back(std::move(e));
             }
             s.days.push_back(std::move(day));
@@ -130,40 +147,52 @@ public:
     Store& operator=(const Store&)=delete;
     ~Store(){if(lock!=INVALID_HANDLE_VALUE)CloseHandle(lock);}
 
-    Load open(const std::wstring& dir,State& s) {
+    Load open(const std::wstring& dir,State& s,std::string* original=nullptr) {
         if(dir.empty()||lock!=INVALID_HANDLE_VALUE)return Load::Error;
         if(!CreateDirectoryW(dir.c_str(),nullptr)&&GetLastError()!=ERROR_ALREADY_EXISTS)return Load::Error;
         lock=CreateFileW((dir+L"\\companion.lock").c_str(),GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,0,nullptr);
         if(lock==INVALID_HANDLE_VALUE)return GetLastError()==ERROR_SHARING_VIOLATION?Load::Busy:Load::Error;
         file=dir+L"\\companion.dat";temp=dir+L"\\companion.tmp";
-        HANDLE h=CreateFileW(file.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+        auto result=read(file,s,original);
+        if(result==Load::Fresh)s=State{};
+        writable=result==Load::Loaded || result==Load::Fresh;
+        return result;
+    }
+    static Load read(const std::wstring& path,State& s,std::string* original=nullptr){
+        HANDLE h=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
         if(h==INVALID_HANDLE_VALUE) {
             if(GetLastError()!=ERROR_FILE_NOT_FOUND)return Load::Error;
-            s=State{};writable=true;return Load::Fresh;
+            return Load::Fresh;
         }
         LARGE_INTEGER size{};
         if(!GetFileSizeEx(h,&size)){CloseHandle(h);return Load::Error;}
-        if(size.QuadPart<=0||size.QuadPart>int64_t(limit)){CloseHandle(h);return Load::Invalid;}
+        if(size.QuadPart>int64_t(limit)){CloseHandle(h);return Load::Error;}
+        if(size.QuadPart<=0){CloseHandle(h);return Load::Invalid;}
         std::string bytes(size_t(size.QuadPart),'\0');
         DWORD n=0;
         bool ok=ReadFile(h,bytes.data(),DWORD(bytes.size()),&n,nullptr)&&n==bytes.size();
         CloseHandle(h);
         if(!ok)return Load::Error;
-        if(!decode(bytes,s))return Load::Invalid;
-        writable=true;
+        if(bytes.size()>=6 && bytes.compare(0,4,"EMMA")==0 &&
+           bytes[4]>='0' && bytes[4]<='9' && bytes[5]>='0' && bytes[5]<='9' &&
+           bytes.compare(0,6,"EMMA04")>0)return Load::Newer;
+        if(original)*original=std::move(bytes);
+        if(!(original?decode(*original,s):decode(std::move(bytes),s)))return Load::Invalid;
         return Load::Loaded;
     }
     bool save(const State& s) const {
-        if(!writable)return false;
-        auto bytes=encode(s);
+        return writable && write(file,temp,encode(s));
+    }
+private:
+    static bool write(const std::wstring& path,const std::wstring& staging,const std::string& bytes,bool replace=true){
         if(bytes.size()>limit)return false;
-        HANDLE h=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+        HANDLE h=CreateFileW(staging.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(h==INVALID_HANDLE_VALUE)return false;
         DWORD n=0;
         bool ok=WriteFile(h,bytes.data(),DWORD(bytes.size()),&n,nullptr)&&n==bytes.size()&&FlushFileBuffers(h);
         CloseHandle(h);
-        if(ok&&MoveFileExW(temp.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))return true;
-        DeleteFileW(temp.c_str());
+        if(ok&&MoveFileExW(staging.c_str(),path.c_str(),(replace?MOVEFILE_REPLACE_EXISTING:0)|MOVEFILE_WRITE_THROUGH))return true;
+        DeleteFileW(staging.c_str());
         return false;
     }
 };
