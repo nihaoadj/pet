@@ -1,0 +1,8 @@
+/build/
+/dist/
+/素材/**/*.mp4
+/.vs/
+/.vscode/
+*.user
+Thumbs.db
+Desktop.ini

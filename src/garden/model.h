@@ -1,0 +1,168 @@
+#pragma once
+#include "motion.h"
+#include "pixel.h"
+#include <windows.h>
+#include <objidl.h>
+#include <gdiplus.h>
+#include <array>
+#include <vector>
+
+namespace garden {
+namespace feeding { struct Sprite; }
+// Coordinates in the costume reference (192 x 500). Z points toward the
+// viewer. All meshes are built from cross sections in the local bone frame.
+struct P {
+    float x,y,z;
+    P operator+(P p) const {return {x+p.x,y+p.y,z+p.z};}
+    P operator-(P p) const {return {x-p.x,y-p.y,z-p.z};}
+    P operator*(float k) const {return {x*k,y*k,z*k};}
+    float dot(P p) const {return x*p.x+y*p.y+z*p.z;}
+    float length() const {return std::sqrt(dot(*this));}
+    P cross(P v) const {return {y*v.z-z*v.y,z*v.x-x*v.z,x*v.y-y*v.x};}
+    P normal() const {
+        return *this*(1.f/std::sqrt(std::max(1.e-9f,x*x+y*y+z*z)));
+    }
+};
+struct LegPose {P hip,knee,ankle;};
+LegPose runLeg(const Rig& r,int side);
+struct ArmPose {
+    P shoulder,elbow,wrist,fingers;
+    float handlePitch,handleYaw;
+};
+struct Rotation {
+    float c,s;
+    explicit Rotation(float degrees=0):c(std::cos(degrees*.01745329252f)),s(std::sin(degrees*.01745329252f)){}
+    P yaw(P p) const {return {c*p.x+s*p.z,p.y,c*p.z-s*p.x};}
+    P pitch(P p) const {return {p.x,c*p.y-s*p.z,c*p.z+s*p.y};}
+    P roll(P p) const {return {c*p.x-s*p.y,c*p.y+s*p.x,p.z};}
+};
+struct Mapped {P p;float u=0,v=0,light=1;};
+
+class Model {
+public:
+    struct Vertex {float x,y,z,u,v,h;};
+    struct Face {Vertex a,b,c; unsigned material;};
+    static constexpr int texWidth=512,texHeight=1024;
+    static constexpr int classicWidth=448,classicHeight=1008;
+    static void prepareClassicMap(std::vector<unsigned>& pixels);
+    static constexpr int wilisWidth=416,wilisSide=416,wilisBack=wilisSide+416;
+    static constexpr int wilisBodice=wilisBack+180,wilisTrain=wilisBodice+560;
+    static constexpr int wilisPearls=wilisTrain+280,wilisHeight=wilisPearls+240;
+    static void prepareWilisMap(std::vector<unsigned>& pixels);
+    static constexpr int kittyWidth=320,kittyHeight=1818;
+    static void prepareKittyMap(std::vector<unsigned>& pixels);
+    static constexpr int nymphWidth=272,nymphHeight=1364;
+    static constexpr int nymphProfileWidth=381,nymphProfileHeight=333;
+    static constexpr int cheeks=280,bodice=396,skirtUV=644,braids=900,templeUV=1052;
+    static constexpr int idolSize=208;
+    static constexpr int expressionWidth=240,expressionHeight=133;
+    static void prepareNymphMap(std::vector<unsigned>& pixels,const std::vector<unsigned>& profile);
+    static void prepareIdolMap(std::vector<unsigned>& pixels,const std::vector<unsigned>& expression);
+    const unsigned* detailMap=nullptr;
+    const auto& texels() const {return texture;}
+    std::vector<Face> standingMesh();
+    static ArmPose armPose(const Rig& r,int side);
+private:
+    std::vector<Face>* recording=nullptr;
+    PixelArt* pixel=nullptr;
+    void part(PixelArt::Part id){if(pixel)pixel->current=id;}
+    struct Profile {float y,x,rx,rz,z=0;};
+    std::vector<unsigned> texture,rgba;
+    std::vector<float> depth;
+    Rotation turn;
+    float scale=1;
+    float seatDrop=0,seatReach=0,seatPivot=0;
+    V shift{};
+    int side=0;
+    static constexpr float ratio=modelScale;
+    static constexpr P pivot{95,208,0};
+    static P local(V v,float z=0) {return pivot+P{(v.x-399)/ratio,(v.y-453)/ratio,z};}
+    P rotate(P p) const {return pivot+turn.yaw(p-pivot);}
+    V screen(P p) const {
+        p=rotate(p);return {399+(p.x-95)*ratio,453+(p.y-208)*ratio};
+    }
+    Vertex project(Mapped v) const;
+    void triangle(const Vertex& a,const Vertex& b,const Vertex& c,unsigned material,bool twoSided=false);
+    template<int sides=16,bool autoLight=true,class Fn>
+    void surface(int n,unsigned material,Fn point,int arc=sides,bool lined=false);
+    template<int sides=16,class Fn> void lathe(std::initializer_list<Profile> crossSections,unsigned material,Fn point);
+    void capsule(P a,P b,float r,float endRadius,unsigned material);
+    void oval(P center,P radius,unsigned material);
+    void thread(P a,P b,float radius,unsigned material);
+    bool dress() const {return pixel && pixel->skin!=Costume::Classic;}
+    bool classic() const {return pixel && pixel->skin==Costume::Classic;}
+    bool nymph() const {return pixel && pixel->skin==Costume::Nymph;}
+    bool wilis() const {return pixel && pixel->skin==Costume::Wilis;}
+    float bloomAge=-1,wilisProfile=0;
+    void wilisHead(const Rig& r);
+    void wilisFlowers(const Rig& r);
+    struct Armhole {
+        Mapped edge[16];
+        P center,out,front;
+    } wilisArmhole[2];
+    void wilisSleeve(int index,P shoulder,P elbow,P wrist);
+    template<class Boot,class Tube> void wilisLeg(Boot boot,Tube at,int i);
+    template<class Top,class Skirt> void wilisDress(Top top,Skirt skirt,const Rig& r);
+    bool kitty() const {return pixel && pixel->skin==Costume::Kitty;}
+    float entryAge=-1,kittyProfile=0;
+    auto kittyPose(const Rig& r) const;
+    void kittyHead(const Rig& r);
+    void kittyHair(const Rig& r);
+    void ribbon(P center,P right,P down,float span,unsigned fabric,unsigned highlight,bool tails=false);
+    template<class Top,class Skirt> void kittyDress(Top top,Skirt skirt,const Rig& r);
+    template<class Boot,class Tube> void kittyLeg(Boot boot,Tube at);
+    void kittySleeve(P shoulder,P elbow,P wrist);
+    void kittyArms(const Rig& r,int index,P shoulder,P& elbow,P& wrist,P& fingers);
+    void kittyBag(P anchor,float amount,float roll,float pitch,float yaw);
+    void windUpToy(float time);
+    float stageTime=0,classicSmile=0;
+    auto classicPose(const Rig& r) const;
+    void classicHead(const Rig& r);
+    template<class Top> void classicShirt(Top top,const Rig& r);
+    void flower(P center,float size,unsigned color,unsigned jewel);
+    void rosette(P center,P normal,float size,unsigned shadow,unsigned light);
+    void facet(P a,P b,P c,unsigned color,float light=1.f);
+    template<class Transform> auto strand(Transform face);
+    auto idolPose(const Rig& r) const;
+    void idolHead(const Rig& r);
+    template<class Top,class Skirt> void idolOutfit(Top top,Skirt skirt,const Rig& r);
+    template<class Boot> void dressLeg(Boot boot,int index,P hip,P knee,P ankle);
+    void dressSleeve(P shoulder,P elbow,P wrist);
+    void leaf(P base,P tip,P width,unsigned color);
+    void fairy(P center,float size,float beat);
+    auto nymphPose(const Rig& r) const;
+    void nymphHead(const Rig& r);
+    template<class Top,class Skirt> void nymphOutfit(Top top,Skirt skirt,const Rig& r);
+    template<class Transform> void garland(Transform at,float k);
+    void head(const Rig& r);
+    void outfit(const Rig& r);
+    void legs(const Rig& r,const Frame& f);
+    void arms(const Rig& r,const Frame& f);
+    P mouth{},trayCenter{},trayHand{},toolHand{};
+    V faceCenter{},giftCenter{};
+    float giftRadius=0,handSpread=0;
+    bool holdTray=false;
+    Rig beforeMeal{};
+    ArmPose previousArm[2]{};
+    void settle(Rig& r,float weight) const;
+    P mealPose(const Rig& r,const Frame& f,const feeding::Motion& m);
+    void foodSprite(P camera,float span,float degrees,const feeding::Sprite& icon);
+    void reachFood(const Rig& r,const feeding::Motion& m,P center,float d,
+                   P shoulder,P& elbow,P& wrist,P& fingers);
+    struct Handle {
+        P center;
+        Rotation roll,pitch,yaw;
+        P rotate(P p) const {return roll.roll(pitch.pitch(yaw.yaw(p)));}
+        P operator()(P p) const {return center+rotate(p);}
+    };
+    void wilisBag(const Handle& handle,float amount);
+    void caseModel(const Handle& handle,float amount);
+    void drawGrip(const Handle& handle,P wrist,P tip,float weight,bool stick,const Rig& r,const Frame& f);
+public:
+    void init(Gdiplus::Bitmap& image);
+    bool ready() const {return !texture.empty();}
+    V grip[2]{};
+    int contact(float x,float y) const;
+    void draw(Gdiplus::Graphics& g,const Rig& r,const Frame& f,float px,unsigned* dib,V offset,PixelArt* style);
+};
+}

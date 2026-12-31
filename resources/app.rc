@@ -1,0 +1,25 @@
+#pragma code_page(65001)
+#include <windows.h>
+101 ICON "build/pet.ico"
+1 RT_MANIFEST "resources/app.manifest"
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "FileDescription", "蛋小黑桌宠"
+            VALUE "ProductName", "蛋小黑桌宠"
+            VALUE "FileVersion", "1.0.0"
+            VALUE "ProductVersion", "1.0.0"
+            VALUE "OriginalFilename", "DanXiaoHei.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END

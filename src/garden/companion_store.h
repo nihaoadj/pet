@@ -1,0 +1,170 @@
+#pragma once
+#include "companion.h"
+#include <windows.h>
+#include <cstring>
+
+namespace garden::companion {
+enum class Load { Loaded, Fresh, Busy, Invalid, Error };
+
+class Store {
+    HANDLE lock=INVALID_HANDLE_VALUE;
+    bool writable=false;
+    std::wstring file,temp;
+
+    // Length-prefixed lists, fixed-width little-endian integers on Windows.
+    // No struct padding, raw STL objects, window IDs or outstanding reservations.
+    static constexpr size_t limit=8*1024*1024;
+    struct Output {
+        std::string bytes;
+        void put(uint32_t value){bytes.append(reinterpret_cast<const char*>(&value),4);}
+        void wide(uint64_t value){put(uint32_t(value));put(uint32_t(value>>32));}
+    };
+    struct Input {
+        const std::string& bytes;
+        size_t pos=0;
+        bool valid=true;
+        uint32_t get(uint32_t maximum=UINT32_MAX) {
+            if(bytes.size()-pos<4){valid=false;return 0;}
+            uint32_t value;
+            std::memcpy(&value,bytes.data()+pos,4);
+            pos+=4;
+            if(value>maximum){valid=false;return 0;}
+            return value;
+        }
+        uint64_t wide(){
+            uint64_t lo=get();
+            return lo|(uint64_t(get())<<32);
+        }
+        int64_t utc(){
+            auto n=wide();
+            if(n>253402300799ULL)valid=false; // seconds up to year 9999
+            return int64_t(n);
+        }
+    };
+    static uint32_t checksum(const std::string& bytes){
+        uint32_t value=2166136261u;
+        for(unsigned char b:bytes)value=(value^b)*16777619u;
+        return value;
+    }
+    static std::string encode(const State& s) {
+        Output out{"EMMA02"};
+        out.put(uint32_t(s.level.size()));
+        for(wchar_t digit:s.level)out.bytes.push_back(char(digit));
+        out.put(s.xp);out.put(s.satiety);out.put(s.firstDay);out.put(uint32_t(s.drainMs));
+        out.wide(s.totalMeals);out.wide(s.totalFocus);out.wide(s.totalTouches);
+        out.put(uint32_t(s.favored));out.put(s.care);out.put(s.social);
+        out.put(s.lastGiftDay);out.put(s.careDay);out.put(s.careCount);
+        out.put(s.touchDay);out.put(s.touchCount);
+        out.wide(s.lastGiftUtc);out.wide(s.lastSeenUtc);out.wide(s.lastCareUtc);out.wide(s.lastSocialUtc);
+        out.put(s.recipe);out.put(s.favoredRecipe);out.bytes+=s.favorites.to_string();
+        out.put(uint32_t(s.days.size()));
+        for(const auto& day:s.days){
+            out.put(day.day);out.put(uint32_t(day.entries.size()));
+            for(const auto& e:day.entries){
+                out.put(uint32_t(e.kind));out.put(e.detail);out.put(e.recipe);out.put(e.count);
+                out.put(uint32_t(e.costumes.size()));
+                for(int c:e.costumes)out.put(c);
+            }
+        }
+        out.put(checksum(out.bytes));
+        return std::move(out.bytes);
+    }
+    static bool decode(std::string& bytes,State& dest){
+        if(bytes.size()<10)return false;
+        Input in{bytes,bytes.size()-4};
+        auto stamp=in.get();
+        bytes.resize(bytes.size()-4);
+        if(stamp!=checksum(bytes))return false;
+        bool recipes=bytes.compare(0,6,"EMMA02")==0;
+        if(!recipes && bytes.compare(0,6,"EMMA01")!=0)return false;
+        in.pos=6;
+        State s;
+        unsigned digits=in.get();
+        if(!digits||digits>bytes.size()-in.pos||bytes[in.pos]=='0')return false;
+        s.level.clear();
+        while(digits--){
+            char digit=bytes[in.pos++];
+            if(digit<'0'||digit>'9')return false;
+            s.level+=wchar_t(digit);
+        }
+        s.xp=in.get(99);s.satiety=in.get(100);s.firstDay=in.get(INT_MAX);s.drainMs=in.get(449999);
+        s.totalMeals=in.wide();s.totalFocus=in.wide();s.totalTouches=in.wide();
+        s.favored=Food(in.get(7));s.care=in.get(1)!=0;s.social=in.get(1)!=0;
+        s.lastGiftDay=in.get(INT_MAX);s.careDay=in.get(INT_MAX);s.careCount=in.get(2);
+        s.touchDay=in.get(INT_MAX);s.touchCount=in.get(3);
+        s.lastGiftUtc=in.utc();s.lastSeenUtc=in.utc();s.lastCareUtc=in.utc();s.lastSocialUtc=in.utc();
+        if(recipes){
+            s.recipe=in.get(124);s.favoredRecipe=in.get(124);
+            if(s.favorites.size()>bytes.size()-in.pos)return false;
+            for(size_t j=s.favorites.size();j>0;--j){
+                char b=bytes[in.pos++];
+                if(b!='1'&&b!='0')return false;
+                s.favorites[j-1]=b=='1';
+            }
+        }
+        const auto days=in.get(30);
+        for(unsigned d=0;d<days;++d){
+            Day day{int(in.get(INT_MAX)),{}};
+            if(!s.days.empty()&&s.days.back().day<=day.day)return false;
+            auto rows=in.get();
+            if(!rows||rows>(bytes.size()-in.pos)/24)return false;
+            for(unsigned j=0;j<rows;++j){
+                auto k=Kind(in.get(uint32_t(Kind::ReunionGift)));
+                bool food=k==Kind::Meal||k==Kind::Gift||k==Kind::ReunionGift;
+                Entry e{k,int(in.get(food?7:k==Kind::Touch?2:9)),int(in.get(124)),{},in.get()};
+                auto participants=in.get(8);
+                if(!e.count||!participants)return false;
+                while(participants--)e.costumes.push_back(int(in.get(4)));
+                if(!in.valid)return false;
+                day.entries.push_back(std::move(e));
+            }
+            s.days.push_back(std::move(day));
+        }
+        if(!in.valid||in.pos!=bytes.size())return false;
+        dest=std::move(s);
+        return true;
+    }
+public:
+    Store()=default;
+    Store(const Store&)=delete;
+    Store& operator=(const Store&)=delete;
+    ~Store(){if(lock!=INVALID_HANDLE_VALUE)CloseHandle(lock);}
+
+    Load open(const std::wstring& dir,State& s) {
+        if(dir.empty()||lock!=INVALID_HANDLE_VALUE)return Load::Error;
+        if(!CreateDirectoryW(dir.c_str(),nullptr)&&GetLastError()!=ERROR_ALREADY_EXISTS)return Load::Error;
+        lock=CreateFileW((dir+L"\\companion.lock").c_str(),GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,0,nullptr);
+        if(lock==INVALID_HANDLE_VALUE)return GetLastError()==ERROR_SHARING_VIOLATION?Load::Busy:Load::Error;
+        file=dir+L"\\companion.dat";temp=dir+L"\\companion.tmp";
+        HANDLE h=CreateFileW(file.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+        if(h==INVALID_HANDLE_VALUE) {
+            if(GetLastError()!=ERROR_FILE_NOT_FOUND)return Load::Error;
+            s=State{};writable=true;return Load::Fresh;
+        }
+        LARGE_INTEGER size{};
+        if(!GetFileSizeEx(h,&size)){CloseHandle(h);return Load::Error;}
+        if(size.QuadPart<=0||size.QuadPart>int64_t(limit)){CloseHandle(h);return Load::Invalid;}
+        std::string bytes(size_t(size.QuadPart),'\0');
+        DWORD n=0;
+        bool ok=ReadFile(h,bytes.data(),DWORD(bytes.size()),&n,nullptr)&&n==bytes.size();
+        CloseHandle(h);
+        if(!ok)return Load::Error;
+        if(!decode(bytes,s))return Load::Invalid;
+        writable=true;
+        return Load::Loaded;
+    }
+    bool save(const State& s) const {
+        if(!writable)return false;
+        auto bytes=encode(s);
+        if(bytes.size()>limit)return false;
+        HANDLE h=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(h==INVALID_HANDLE_VALUE)return false;
+        DWORD n=0;
+        bool ok=WriteFile(h,bytes.data(),DWORD(bytes.size()),&n,nullptr)&&n==bytes.size()&&FlushFileBuffers(h);
+        CloseHandle(h);
+        if(ok&&MoveFileExW(temp.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))return true;
+        DeleteFileW(temp.c_str());
+        return false;
+    }
+};
+}

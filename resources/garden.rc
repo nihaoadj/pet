@@ -1,0 +1,47 @@
+#pragma code_page(65001)
+#include <windows.h>
+102 RCDATA "resources/garden/emma.png"
+#ifdef GARDENER_PIXEL
+101 ICON "build/garden-idol.ico"
+103 ICON "build/garden-pixel.ico"
+104 ICON "build/garden-nymph.ico"
+105 RCDATA "resources/garden/nymph.png"
+205 RCDATA "resources/garden/nymph-profile.png"
+106 RCDATA "resources/garden/idol.png"
+107 RCDATA "resources/garden/idol-expression.png"
+108 RCDATA "resources/garden/classic.png"
+109 ICON "build/garden-kitty.ico"
+110 RCDATA "resources/garden/kitty.png"
+111 ICON "build/garden-wilis.ico"
+112 RCDATA "resources/garden/wilis.png"
+#else
+101 ICON "build/garden.ico"
+#endif
+1 RT_MANIFEST "resources/garden.manifest"
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+#ifdef GARDENER_PIXEL
+            VALUE "FileDescription", "园丁 · 艾玛·伍兹（像素版）"
+            VALUE "ProductName", "园丁 · 艾玛·伍兹（像素版）"
+            VALUE "OriginalFilename", "GardenerPixel.exe"
+#else
+            VALUE "FileDescription", "园丁 · 艾玛·伍兹"
+            VALUE "ProductName", "园丁 · 艾玛·伍兹"
+            VALUE "OriginalFilename", "Gardener.exe"
+#endif
+            VALUE "FileVersion", "1.0.0"
+            VALUE "ProductVersion", "1.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END
