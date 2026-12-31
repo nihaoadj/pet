@@ -265,6 +265,14 @@ void Model::triangle(const Vertex& a,const Vertex& b,const Vertex& c,unsigned ma
                 }
                 if(material==kittySkin) {
                     jaw=t>243;
+                    // The threaded button is a separate, moving shell.
+                    // Leave a recess behind it when it turns or squints.
+                    if(t>178 && t<232){
+                        float ux=std::abs(u-160)-43.8f,uy=t-204.8f;
+                        float mask=smooth((634-ux*ux-uy*uy)/146);
+                        unsigned socket=mixRGB(0x74374d,0xd58f90,smooth((uy+17)/32));
+                        rgb=mixRGB(rgb,socket,mask);
+                    }
                     if(kittyProfile>0) {
                         float d=a.h+v*(b.h-a.h)+w*(c.h-a.h);
                         rgb=profileKitty(rgb,u-160,t,d,kittyProfile);
@@ -1207,9 +1215,13 @@ void Model::legs(const Rig& r,const Frame&) {
             if(together>0) {
                 // Plant both heels in screen space through the head turns.
                 // Only the knees follow the sideways shift of her weight.
-                float transfer=welcome::pulse(entryAge,2.15f,2.8f)-welcome::pulse(entryAge,3.02f,3.55f);
-                knee.x+=together*(8*transfer-3);
-                knee.z+=together*(4+6*welcome::pulse(entryAge,3.2f,3.65f));
+                float t=entryAge-welcome::lead;
+                float transfer=welcome::pulse(t,2.15f,2.8f)-welcome::pulse(t,3.02f,3.55f);
+                float closing=1-welcome::pulse(entryAge,.21f,.92f);
+                knee.x+=together*(8*transfer-3+closing*(i?7:-4));
+                knee.z+=together*(4+6*welcome::pulse(t,3.2f,3.65f)+5*welcome::squeeze(t));
+                ankle.x+=closing*(i?13:-15);
+                if(i)ankle.y-=8*std::sin(3.14159f*closing);
                 ankle.x-=together*turn.s*ankle.z;
             }
         } else if(nymph()) {
@@ -1561,9 +1573,16 @@ void Model::drawGrip(const Handle& handle,P wrist,P tip,float weight,bool stick,
 }
 
 #include "rest_model.inl"
+#include "touch_arm.inl"
 void Model::arms(const Rig& r,const Frame& f) {
     const Gait& g=r.gait;
     const float running=g.run?g.weight:0;
+    // Two-handed purses transfer to the loaded hand before the other
+    // elbow rises. Keep this transfer through an interrupted animation.
+    const auto& h=f.reaction;
+    float release=std::max({h[touch::Raise],h[touch::Reach],h[touch::Bib],h[touch::Outward],h[touch::Clasp]});
+    const float carryOver=f.feedingNow()?f.serving.previousWeight(float(f.pose.age)):transitionWeight;
+    freePalm=blend(smooth(release*8),previousFreePalm,carryOver);
     const bool fittedGrip=classic() || nymph() || kitty() || wilis() || chuqing() || tulip();
     const bool studyHands=f.scene==Scene::Read;
     const bool holding=studyHands || (fittedGrip && f.scene==Scene::Gift);
@@ -1734,6 +1753,11 @@ void Model::arms(const Rig& r,const Frame& f) {
         }
         if(r.nap.reach>0 || r.nap.lap>0)
             restArm(r,i,local(r.belt),shoulder,elbow,wrist,fingers);
+        if(f.scene==Scene::Idle && (tulip() || chuqing()) && i && h[touch::Bag]>0 && release==0)
+            reactArm(h,0,r.yaw,shoulder,elbow,wrist,fingers);
+        else if(f.scene==Scene::Idle)reactArm(h,i,r.yaw,shoulder,elbow,wrist,fingers);
+        const float spreadPalm=i?f.reaction[touch::Spread]:0;
+        const float clasp=i?f.reaction[touch::Curl]:0;
         if(!feedingPose && transitionWeight<=0)previousArm[i]={shoulder,elbow,wrist,fingers,handlePitch,handleYaw};
         const float w=feedingPose?f.serving.previousWeight(float(f.pose.age)):transitionWeight;
         if(w>0) {
@@ -1827,6 +1851,14 @@ void Model::arms(const Rig& r,const Frame& f) {
         P delta=fingers-wrist;
         P mid=wrist+delta*.54f;
         P across=lateral(delta.normal());
+        if(i && h[touch::Clasp]>0){
+            // Transport the finger spread through a palm facing the viewer.
+            // Crossing the camera axis must not swap thumb and little finger.
+            const P axis=delta.normal();
+            const float k=axis.x/std::max(.01f,1+axis.z);
+            const P sideOfHand{1-axis.x*k,-axis.y*k,-axis.x};
+            across=(across+(sideOfHand-across)*smooth(3*h[touch::Clasp])).normal();
+        }
         const float swing=f.scene==Scene::Still?0:2.1f*std::sin(float(f.pose.time)*2.06f);
         float handleRoll=swing-7*g.weight*g.swing;
         P grasp=mid+delta*.205f;
@@ -1846,7 +1878,8 @@ void Model::arms(const Rig& r,const Frame& f) {
             }
         }
         if(kitty() && i && entryAge>=0)
-            kittyBag(wrist,1-smooth((entryAge-4.49f)/.31f),-10+8*std::sin(5*entryAge),0,6);
+            kittyBag(wrist,1-smooth((entryAge-welcome::lead-4.49f)/.31f),
+                     -10+8*std::sin(5*(entryAge-welcome::lead))+12*welcome::squeeze(entryAge-welcome::lead),0,6);
         if(tulip() && tulipHold(i,wrist,grasp)){inFront=false;continue;}
         if(fittedGrip && !i && (!tulip() || f.scene==Scene::Sparkler || f.scene==Scene::Lantern)) {
             bool stick=(f.scene==Scene::Sparkler || f.scene==Scene::Lantern) && r.amount>.5f;
@@ -1869,7 +1902,7 @@ void Model::arms(const Rig& r,const Frame& f) {
         }
         const P curl=across.cross(delta.normal()).normal();
         part(dress()?PixelArt::Porcelain:PixelArt::Glove);
-        const unsigned handColor=chuqing()?0xf4cfbf:dress()?0xffdecf:classic()?0xe3e5ee:glove;
+        const unsigned handColor=chuqing()?0xf4cfbf:kitty()?0xf2c3b5:dress()?0xffdecf:classic()?0xe3e5ee:glove;
         along(wrist,mid,[&](auto ring,auto lighting){
             surface<14>(6,pixel?handColor:0,[&](int j,float x,float nz){
                 constexpr float t[]{-.06f,0,.31f,.37f,.76f,1.f};
@@ -1908,6 +1941,15 @@ void Model::arms(const Rig& r,const Frame& f) {
             if(closed)end=mid+delta*.28f+across*(spread*2.6f)+P{0,0,4};
             else if(f.scene==Scene::Photo && i && j<2)end=knuckle+delta*.13f;
             P joint=(knuckle+end)*.5f+P{d*1.9f*(1-r.amount),0,closed?1.8f:-1.5f};
+            if(kitty() && entryAge>=0) {
+                float t=entryAge-welcome::lead;
+                float fold=i?welcome::pulse(t,-3.56f,-3.21f)*(1-welcome::pulse(t,.87f,1.21f))
+                            :welcome::grip(t);
+                // Wrap the pads over the near edge of the handle or
+                // the plush waist without rotating the wrist off its mark.
+                joint=joint+face.yaw({0,-1.1f,3.2f})*fold;
+                end=end+face.yaw({i?1.6f:-1.5f,1.4f,-4.6f})*fold;
+            }
             if(chuqing() && !holding) {
                 float k=drizzle::actionWeight(rainAge,breezeAge,chaseAge);
                 float flex=k*(.35f+.18f*std::sin(stageTime*2.76f-.3f*j)+j*.12f);
@@ -1955,6 +1997,16 @@ void Model::arms(const Rig& r,const Frame& f) {
                 end.x-=(1-r.amount)*std::abs(spread)*3;
                 end.y+=(1-r.amount)*spread*3.1f;
             }
+            if(spreadPalm>0 || clasp>0){
+                // Lift the four fingertips off the palm in sequence. A
+                // loose clasp closes over the pointer, thumb last.
+                const float flex=clasp*(.85f+.05f*j);
+                P open=knuckle+delta*(.47f-.052f*std::abs(spread))+across*(spread*2.6f);
+                joint=joint+((knuckle+open)*.5f-joint)*spreadPalm;
+                end=end+(open-end)*spreadPalm;
+                joint=joint+(knuckle+delta*.24f+face.yaw({0,0,4})-joint)*flex;
+                end=end+(knuckle-delta*.04f+face.yaw({0,0,7})-end)*flex;
+            }
             if(penHold>0){
                 // Index over the barrel, middle finger beneath. The
                 // two shorter fingers close towards the heel of the palm.
@@ -1990,6 +2042,8 @@ void Model::arms(const Rig& r,const Frame& f) {
         if(holding)part(nymph()?PixelArt::Porcelain:PixelArt::Glove);
         P thumb=mid+across*(-11*d)+P{0,0,4};
         thumb=thumb+(mid+across*(-8*d)-curl*3+delta*.12f-thumb)*running;
+        thumb=thumb+(mid-across*(14*d)+delta*.09f-thumb)*spreadPalm;
+        thumb=thumb+(mid-across*(5*d)+face.yaw({0,0,8})-thumb)*clasp;
         if(penHold>0){
             thumb=thumb+(around({5,4,-3})-thumb)*penHold;
             P pad=thumb+(around({4,-1,-2.5f})-thumb)*penHold;
@@ -2073,7 +2127,8 @@ void Model::draw(Gdiplus::Graphics& g,const Rig& base,const Frame& f,float px,un
     depth.resize(rgba.size());
     std::fill(rgba.begin(),rgba.end(),0u);
     std::fill(depth.begin(),depth.end(),-10000.f);
-    entryAge=kitty() && f.scene==Scene::KittyEntry?float(f.pose.age):-1;
+    const bool replayKitty=live && kitty() && f.scene==Scene::KittyEntry && f.pose.age+.001<entryAge;
+    entryAge=kitty() && f.scene==Scene::KittyEntry && f.pose.age<duration(f.scene)?float(f.pose.age):-1;
     bloomAge=wilis() && f.scene==Scene::WilisBloom && f.pose.age<duration(f.scene)?float(f.pose.age):-1;
     rainAge=chuqing() && f.scene==Scene::ChuqingEntry?float(f.pose.age):-1;
     breezeAge=chuqing() && f.scene==Scene::ChuqingBreeze?float(f.pose.age):-1;
@@ -2109,7 +2164,8 @@ void Model::draw(Gdiplus::Graphics& g,const Rig& base,const Frame& f,float px,un
     // Crossfade actual joint positions on an interrupted reach or seated
     // pose. The clock is independent of the age of the incoming action.
     transitionWeight=0;
-    if(live && (f.scene!=lastScene || replaySummer || replayTulip)) {
+    if(live && (f.scene!=lastScene || replaySummer || replayTulip || replayKitty)) {
+        previousFreePalm=freePalm;
         // The concert solves the legs in 3D after the common rig. Save
         // those actual joints and the dolly on a drag or a manual replay.
         leavingConcert=idolScene(lastScene) && pixel && pixel->skin==Costume::Idol;
@@ -2119,9 +2175,10 @@ void Model::draw(Gdiplus::Graphics& g,const Rig& base,const Frame& f,float px,un
         }
         const bool interrupt=(chuqing() && (chuqingGesture(lastScene) || lastScene==Scene::ChuqingEntry)) ||
             leavingConcert || (tulip() && leavingTulip) || (nymph() && leavingSummer) ||
+            (kitty() && lastScene==Scene::KittyEntry && f.scene!=Scene::Idle) ||
             lastScene==Scene::Eat || lastScene==Scene::Present ||
             lastScene==Scene::Accept || lastScene==Scene::Retract || wasSeated ||
-            displayedRig.amount>.02f || transitionStart>=0;
+            wasReacting || displayedRig.amount>.02f || transitionStart>=0;
         transitionStart=-1;
         if(interrupt && !f.feedingNow() && f.scene!=Scene::Still) {
             beforeMeal=displayedRig;
@@ -2149,7 +2206,10 @@ void Model::draw(Gdiplus::Graphics& g,const Rig& base,const Frame& f,float px,un
         flight.slide=blend(flight.slide,exitFlight.slide,tulipExit);
         flight.zoom=blend(flight.zoom,exitFlight.zoom,tulipExit);
     }
-    if(live){displayedRig=r;wasSeated=r.seat>0;}
+    if(live){
+        displayedRig=r;wasSeated=r.seat>0;
+        wasReacting=f.scene==Scene::Idle && f.reaction!=touch::Sample{};
+    }
     turn=Rotation(r.yaw);
     stageTime=f.scene==Scene::Still?0.f:float(std::fmod(f.pose.time,7200.));
     if(nymph()){

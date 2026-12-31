@@ -416,6 +416,29 @@ inline Rig solve(const Frame& f) {
         leg.ankle.y+=r.lowering;
         leg.ankle.x-=r.seat*(i?2.f:10.f);
     }
+    if(s==Scene::Idle) {
+        // Keep the ground contact separate from the small weight shift.
+        const auto& h=f.reaction;
+        const V drift{h[touch::Lean],h[touch::Dip]};
+        r.belt=r.belt+drift*.56f;
+        r.chin=r.chin+drift+V{0,8*h[touch::Pitch]};
+        r.nod+=h[touch::Pitch];r.look+=h[touch::Look];
+        r.tilt+=h[touch::Roll];r.twist+=drift.x*.11f;
+        r.skirt-=drift.x*.08f;
+        for(int i=0;i<2;++i) {
+            auto& arm=r.arm[i];
+            arm.shoulder=arm.shoulder+drift;
+            arm.elbow=arm.elbow+drift*.77f;
+            arm.wrist=arm.wrist+drift*.54f;
+            arm.fingers=arm.fingers+drift*.48f;
+            auto& l=r.leg[i];
+            const float footLift=h[i?touch::RightFoot:touch::LeftFoot];
+            const float step=footLift>0?h[touch::FootSwing]*(i?1.f:-1.f):0;
+            l.knee=l.knee+drift*.28f+V{step*.28f,-footLift*.44f};
+            l.ankle=l.ankle+V{step,-footLift};
+            l.foot+=footLift*.37f;
+        }
+    }
     return r;
 }
 }

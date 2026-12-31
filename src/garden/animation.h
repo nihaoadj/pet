@@ -4,6 +4,7 @@
 #include "locomotion.h"
 #include "feeding.h"
 #include "study.h"
+#include "touch.h"
 #include <array>
 #include <iterator>
 
@@ -42,6 +43,9 @@ constexpr Choice choices[]{
     {Scene::Idle,L"恢复待机"},{Scene::Still,L"定格展示"}
 };
 
+constexpr int personalityCount=16;
+static_assert(choices[personalityCount-1].scene==Scene::Lantern && choices[personalityCount].scene==Scene::Toolbox);
+
 inline double duration(Scene s) {
     switch(s) {
     case Scene::Nod: return 1.9;
@@ -68,7 +72,7 @@ inline double duration(Scene s) {
     case Scene::Jump: return 1.04;
     case Scene::Land: return .38;
     case Scene::Dance: return 5.6;
-    case Scene::KittyEntry: return 5.42;
+    case Scene::KittyEntry: return 9.42;
     case Scene::WilisBloom: return 10.4;
     case Scene::NymphEntry: return 8.6;
     case Scene::NymphSwing: return 18.8;
@@ -100,6 +104,7 @@ struct Frame {
     bool focused=false,live=false;
     study::Pose studyPose{};
     RestPose restPose=RestPose::Standing;
+    touch::Sample reaction{};
     bool feedingNow() const {return scene==Scene::Offer || scene==Scene::Eat || scene==Scene::Withdraw ||
         scene==Scene::Present || scene==Scene::Accept || scene==Scene::Retract;}
     feeding::Motion meal() const {
@@ -264,6 +269,24 @@ public:
         default: break;
         }
         pet.start(action);
+    }
+    // A deliberate tap draws only from the two menu tabs. Keep the draw
+    // independent of automatic timing but share the last three performances.
+    Scene centerAction(unsigned roll) const {
+        const bool daily=(roll&1)!=0;
+        const size_t first=daily?personalityCount:0;
+        const size_t last=daily?std::size(choices):personalityCount;
+        Scene pool[std::size(choices)]{};
+        unsigned count=0;
+        for(size_t j=first;j<last;++j){
+            const Scene s=choices[j].scene;
+            if(s==Scene::Idle || s==Scene::Still)continue;
+            // A tap never moves the target out from under the next click.
+            if(s==Scene::Walk || s==Scene::Run)continue;
+            if(std::find(recent.begin(),recent.end(),s)!=recent.end())continue;
+            pool[count++]=s;
+        }
+        return count?pool[(roll>>1)%count]:Scene::Wave;
     }
     void perform(Scene next,const Area& a,int size) {
         if(restRequested)return;

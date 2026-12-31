@@ -57,6 +57,10 @@ if /i "%~2"=="study" (
 if /i "%~2"=="art" goto done
 if /i "%~2"=="preview" (
   if not defined FFMPEG goto fail
+  cl %FLAGS% tools\garden_touch.cpp %GARDEN_OBJS% /Febuild\garden_touch.exe %GARDEN_LIBS% || goto fail
+  build\garden_touch.exe poses || goto fail
+  build\garden_touch.exe demo || goto fail
+  build\garden_touch.exe reel | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 960x504 -r 60 -i - -an -c:v libx264 -threads 4 -preset fast -crf 13 -pix_fmt yuv420p -movflags +faststart build\gardener-touch.mp4 || goto fail
   build\garden_feeding.exe reel | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 800x800 -r 60 -i - -an -c:v libx264 -threads 4 -preset fast -crf 15 -pix_fmt yuv420p -movflags +faststart build\gardener-feeding.mp4 || goto fail
   build\garden_feeding.exe sharing | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 768x432 -r 60 -i - -an -c:v libx264 -threads 4 -preset fast -crf 14 -pix_fmt yuv420p -movflags +faststart build\gardener-serving.mp4 || goto fail
   build\garden_feeding.exe cake-reel | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 768x432 -r 60 -i - -an -c:v libx264 -threads 4 -preset fast -crf 14 -pix_fmt yuv420p -movflags +faststart build\gardener-cakes.mp4 || goto fail
@@ -71,6 +75,7 @@ if /i "%~2"=="preview" (
     build\garden_preview.exe nymph %%s | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 600x600 -r 60 -i - -an -c:v libx264 -threads 4 -preset fast -crf 14 -pix_fmt yuv420p -movflags +faststart build\gardener-nymph-%%s.mp4 || goto fail
   )
   build\garden_preview.exe kitty entry | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 600x600 -r 60 -i - -an -c:v libx264 -threads 4 -preset fast -crf 14 -pix_fmt yuv420p -movflags +faststart build\gardener-kitty.mp4 || goto fail
+  build\garden_preview.exe kitty turn | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 600x600 -r 60 -i - -ss 5.1 -i build\gardener-kitty.mp4 -filter_complex "[1:v]crop=304:250:148:0[l];[0:v]crop=304:250:148:0[r];[l][r]hstack=shortest=1,scale=1216:500:flags=neighbor" -an -c:v libx264 -threads 4 -preset fast -crf 15 -pix_fmt yuv420p -movflags +faststart build\gardener-kitty-turn.mp4 || goto fail
   build\garden_preview.exe wilis entry | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 600x600 -r 60 -i - -an -c:v libx264 -threads 4 -preset fast -crf 14 -pix_fmt yuv420p -movflags +faststart build\gardener-wilis.mp4 || goto fail
   rem Native close-up of the turn and facial motion.
   build\garden_preview.exe tulip turn | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 840x680 -r 60 -i - -an -c:v libx264 -threads 4 -preset fast -crf 13 -pix_fmt yuv420p -movflags +faststart build\gardener-tulip-turn.mp4 || goto fail
@@ -94,6 +99,8 @@ for %%t in (menu companion archive company dispatch tray journal study update) d
   cl %FLAGS% tests\garden_%%t_tests.cpp /Febuild\garden_%%t_tests.exe %GARDEN_LIBS% || goto fail
   build\garden_%%t_tests.exe || goto fail
 )
+cl %FLAGS% tests\garden_touch_tests.cpp %GARDEN_OBJS% /Febuild\garden_touch_tests.exe %GARDEN_LIBS% || goto fail
+build\garden_touch_tests.exe || goto fail
 cl %FLAGS% tests\garden_feeding_tests.cpp %GARDEN_OBJS% /Febuild\garden_feeding_tests.exe %GARDEN_LIBS% || goto fail
 build\garden_feeding_tests.exe || goto fail
 cl %FLAGS% tests\garden_desktop_tests.cpp %GARDEN_OBJS% build\garden.res /Febuild\garden_desktop_tests.exe %GARDEN_LIBS% /link /SUBSYSTEM:CONSOLE || goto fail

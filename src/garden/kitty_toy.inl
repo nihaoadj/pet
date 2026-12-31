@@ -1,3 +1,29 @@
+namespace confection {
+// Both wrist targets and the brass key use the same moving toy frame.
+// Coordinates here are relative to the hips, before camera rotation.
+struct Winder {
+    P cradle,center,axis,span,face;
+    Winder(welcome::Toy p,float t) {
+        using namespace welcome;
+        Rotation roll(p.roll),pitch(p.pitch*.42f),yaw(p.yaw);
+        auto at=[&](P q){
+            return P{p.x,p.y,p.z}+roll.roll(pitch.pitch(yaw.yaw(q*p.size)));
+        };
+        float held=pulse(t,-3.56f,-3.13f)*(1-pulse(t,.85f,1.24f));
+        P origin=at({0,43,-12});
+        cradle=at({0,44,0});
+        center=at({0,41+16*held,-48});
+        axis=(center-origin).normal();
+        // The cutouts rotate edge-on around the spindle at 8.0 and 9.15 s.
+        // Once released the key unwinds as the toy rounds the shoes.
+        Rotation wind(180*winding(t)-150*pulse(t,.94f,1.63f)-590*pulse(t,1.74f,4.91f));
+        P across=axis.cross(at({1,0,0})-P{p.x,p.y,p.z}).normal();
+        span=across*wind.c+axis.cross(across)*wind.s;
+        face=axis.cross(span);
+    }
+};
+}
+
 void Model::kittyArms(const Rig& r,int index,P shoulder,P& elbow,P& wrist,P& fingers) {
     float s=index?1.f:-1.f;
     float rest=1-r.amount;
@@ -13,27 +39,42 @@ void Model::kittyArms(const Rig& r,int index,P shoulder,P& elbow,P& wrist,P& fin
     using namespace welcome;
     // The wrist holds the key, then the near palm guides the toy over
     // the shoulder. Keep the elbows bent until the fingers open.
-    float t=entryAge,k=weight(t);
+    float t=entryAge-lead,k=weight(entryAge);
     float lift=pulse(t,.85f,1.22f),release=pulse(t,1.17f,1.84f);
     float switchSides=pulse(t,2.2f,2.84f)-pulse(t,3.05f,3.51f);
     float turnBack=pulse(t,2.72f,3.44f)-pulse(t,3.69f,4.24f);
     float roll=7*std::sin(4.3f*t+1);
-    auto toy=path(std::min(.96f,t));
-    float wind=std::sin(tau*pulse(t,.12f,.82f));
+    float catchToy=pulse(t,-3.86f,-3.50f);
+    float hug=pulse(t,-3.48f,-3.13f);
+    float hold=welcome::grip(t);
+    confection::Winder key(path(std::clamp(t,-3.57f,.94f)+lead),t);
     auto world=[&](float dx,float y,float z){
         return pivot+Rotation(-r.yaw).yaw({dx,y-208,z});
     };
     P target,dir,pole;
     if(index) {
-        target=mix3(world(toy.x-9,toy.y+35,toy.z+11),world(46,187,69),lift);
+        P p=key.cradle+P{16,7,35};
+        target=mix3(world(72,184,30),world(p.x,p.y,p.z),catchToy);
+        target=mix3(target,world(46,187,69),lift);
         target=mix3(target,world(83+9*switchSides,188-21*turnBack+roll,44),release);
-        dir=mix3({-23,-14,-5},{27,3-14*turnBack+roll,8},release);
+        dir=mix3({19,16,9},{-21,-15,-3},catchToy);
+        dir=mix3(dir,{27,3-14*turnBack+roll,8},release);
         dir.z+=24*std::sin(.5f*tau*release);
         pole={.88f,1,.19f};
     } else {
-        target=mix3(world(toy.x-79+3*wind,toy.y-8-4*wind,toy.z+14),world(-59,106,83),lift);
+        // Receive the jump with open fingers. Regrip the outside loop
+        // between the two turns, then briefly touch the lifted toy.
+        P rim=key.center+key.span*blend(-14,14,pulse(t,-1.62f,-1.36f));
+        float reach=pulse(t,-2.95f,-2.48f)-pulse(t,-.34f,.04f);
+        P wave=key.center+P{-39,12-21*reach,9};
+        P palm=mix3(wave,rim+P{-14,10,9},hold);
+        target=mix3(world(-89,203,40),world(-60,155,87),catchToy);
+        target=mix3(target,world(palm.x,palm.y,palm.z),hug);
+        target=mix3(target,world(-59,106,83),lift);
         target=mix3(target,world(-84,149+roll+28*turnBack-9*switchSides,48),release);
-        dir=mix3({14+5*wind,-22,-7},{7,-17,-10},lift);
+        dir=mix3({-17,19,6},{21,-5,-2},catchToy);
+        dir=mix3(dir,mix3({9,-22,0},{21,-13,-6},hold),hug);
+        dir=mix3(dir,{7,-17,-10},lift);
         dir=mix3(dir,{-25,-9+6*turnBack,7},release);
         dir.z+=15*std::sin(.5f*tau*release);
         pole={-.92f,1,-.12f};
@@ -83,15 +124,32 @@ void Model::kittyBag(P anchor,float k,float roll,float pitch,float yaw) {
     ribbon(at(11,22,8.5f),handle.rotate({.95f,.31f,0}),handle.rotate({-.31f,.95f,0}),10*k,berry,candy);
 }
 
-void Model::windUpToy(float t) {
+void Model::windUpToy(float age) {
     using namespace confection;
     using namespace welcome;
-    auto p=path(t);
+    float t=age-lead;
+    auto p=path(age);
     float k=p.size;
     // World axes keep the orbit independent of the Gardener's waist.
     // The same Z buffer draws it behind both calves at the far crossing.
     Rotation camera=turn;camera.s=-camera.s;
     auto world=[&](P v){return pivot+camera.yaw(v-P{0,208,0});};
+    // A short burst at the catch and at the final click. All five points
+    // are in the same depth buffer as the fingers and brass.
+    for(float beat:{-3.34f,.49f}) {
+        float u=(t-beat)/.77f;
+        if(u<=0 || u>=1)continue;
+        float glow=std::sin(std::sqrt(u)*3.14159f);
+        part(PixelArt::Filigree);
+        for(int i=0;i<3;++i) {
+            P center={-60.f+61*i+(i-1)*17*u,145.f-20*(i%2)-43*u,145};
+            auto ray=[&](int j){
+                float a=tau*j/10+(i-1)*u*.86f;
+                return world(center+P{std::sin(a),-std::cos(a),0}*((j%2?4.4f:9.9f)*glow));
+            };
+            for(int j=0;j<10;++j)facet(world(center),ray(j),ray(j+1),j%2?0xffea99:0xfff4bf);
+        }
+    }
     auto heart=[&](P center,float radius){
         if(radius<1.5f)return;
         part(PixelArt::Filigree);
@@ -104,16 +162,16 @@ void Model::windUpToy(float t) {
     };
     for(int i=0;i<6;++i) {
         float s=i%2?-1.f:1.f;
-        float u=std::fmod(t*.81f+i*.49f,1.f);
+        float u=std::fmod(age*.81f+i*.49f,1.f);
         heart({s*(75+31*std::sin(i*9.2f)+39*u),206-104*u+i*3.f,-88},
-              (i%3?5.7f:9.2f)*std::sin(tau*.5f*u)*weight(t));
+              (i%3?5.7f:9.2f)*std::sin(tau*.5f*u)*weight(age));
     }
     // Tiny cloth-coloured puffs mark contact and the steps through the
     // far arc. They shrink in place and never leave the desktop window.
     for(float beat:{impact,2.16f,2.54f,2.95f,3.32f,3.73f,4.15f}) {
         float u=(t-beat)/.32f;
         if(u<0 || u>=1)continue;
-        auto step=path(beat);
+        auto step=path(beat+lead);
         for(float s:{-1.f,1.f}) {
             P dust=world({step.x+s*(11+16*u),step.y+step.size*69-12*u,step.z-18});
             float rad=(beat<2?10.f:7.6f)*std::sin(3.14159f*std::sqrt(u));
@@ -126,7 +184,7 @@ void Model::windUpToy(float t) {
     if(k<.035f)return;
     float run=running(t),step=stride(t);
     float kick=std::sin(step)*run;
-    float cuddle=1-pulse(t,.85f,1.24f);
+    float cuddle=pulse(t,-3.56f,-3.13f)*(1-pulse(t,.85f,1.24f));
     float land=pulse(t,1.63f,1.76f)-pulse(t,1.76f,1.96f);
     float lean=run*std::sin(step-.33f);
     Handle body{world({p.x,p.y,p.z}),Rotation(p.roll),Rotation(p.pitch*.42f),Rotation(p.yaw)};
@@ -184,13 +242,10 @@ void Model::windUpToy(float t) {
     float keyBase=41+16*cuddle;
     capsule(at(0,43,-12),at(0,keyBase,-46),4.7f*k,3.3f*k,0x926039);
     capsule(at(0,keyBase,-36),at(0,keyBase,-46),6.7f*k,6.4f*k,0x654125);
-    Rotation wind(57+164*pulse(t,.12f,.82f)+156*pulse(t,.97f,1.61f)+
-                  96*pulse(t,1.71f,2.37f)+416*pulse(t,2.17f,4.91f));
+    Winder spindle(p,t);
     float pass=pulse(t,3.96f,4.26f)-pulse(t,4.29f,4.6f);
-    Rotation swivel(-80*cuddle+run*(32+24*std::sin(8*t+.27f))-71*pass);
     auto key=[&](float x,float y,float z) {
-        P v=swivel.yaw(wind.roll({x,y,z}));
-        return at(v.x,keyBase+v.y,-48+v.z);
+        return world(spindle.center+(spindle.span*x+spindle.axis*y+spindle.face*z)*k);
     };
     for(float s:{-1.f,1.f}) {
         auto edge=[&](int i,int layer){
@@ -215,8 +270,8 @@ void Model::windUpToy(float t) {
     capsule(key(-1,0,0),key(1,0,0),6*k,6*k,0xc99043);
     // Lead turns with the head, then let the body catch up. The plush
     // compresses at ground contact without moving the shoe contact plane.
-    float lead=(path(t+.048f).yaw-p.yaw)*.82f;
-    float glance=lead-14*run+5*std::sin(4*t)*run+11*pass;
+    float lookAhead=(path(age+.048f).yaw-p.yaw)*.82f;
+    float glance=lookAhead-14*run+5*std::sin(4*t)*run+11*pass;
     float dip=land*13+3.2f*std::sin(2*step-.6f)*run;
     Rotation turnHead(p.yaw+glance),nod(p.pitch-dip),bank(p.roll+2.1f*lean);
     auto rotateHead=[&](P v){return camera.yaw(bank.roll(turnHead.yaw(nod.pitch(v))));};
@@ -251,8 +306,8 @@ void Model::windUpToy(float t) {
             constexpr float r[]{0,.52f,.87f,1,1.05f,1,.9f};
             constexpr float d[]{2.6f,2.3f,1.86f,1.3f,.4f,-1,-3.5f};
             float u=x*r[j],v=z*r[j];
-            return sample(patch(5.5f*u,7.5f*v,d[j]),156+82*s+18*s*u,
-                          companion+188-7.9f*s+24*v-1.68f*s*u,1.08f);
+            return sample(patch(5.5f*u,7.5f*v,d[j]),164+50*s+(12-1.3f*s)*s*u,
+                          companion+226-5*s+16*v-.6f*s*u,1.04f);
         },16,true);
         // The cheek and the back of the head share the same fabric.
         // Only the three whiskers sit above its continuous surface.

@@ -107,6 +107,17 @@ class Art {
         g.DrawString(s.c_str(),-1,size>0?&title:size<0?&caption:&body,
             Gdiplus::RectF(float(x),float(y),float(w),float(h)),&f,&brush);
     }
+    void portraitLabel(int x,int y,int w,int h,const std::wstring& label,Hue fg){
+        // Keep the caption height and the grid fixed. Only condense labels that exceed their tile.
+        Gdiplus::RectF bounds;
+        g.MeasureString(label.c_str(),-1,&caption,Gdiplus::PointF(0,0),&bounds);
+        int span=std::max(w,int(std::ceil(bounds.Width))+2);
+        auto saved=g.Save();
+        g.TranslateTransform(float(x),float(y));
+        g.ScaleTransform(float(w)/span,1.f);
+        text(0,0,span,h,label,fg,-1);
+        g.Restore(saved);
+    }
     void sprite(int x,int y,int index,int unit,bool disabled=false){
         // Chat, berry, alarm clock, journal, flower, dress, heart, loaf.
         static constexpr const char* rows[][12]={
@@ -246,7 +257,7 @@ public:
                 if(b.dot)cut(x+w-12,y+5,7,7,2,rose);
             }else if(b.kind==Kind::Portrait){
                 portrait(b.art,x+(w-48)/2,y+5,48);
-                text(x+1,y+53,w-2,h-55,b.label,fg,-1);
+                portraitLabel(x+3,y+53,w-6,h-55,b.label,fg);
             }else if(b.kind==Kind::Switch){
                 if(w<100){
                     text(x,y+2,w,20,b.label,ink,-1);

@@ -7,6 +7,10 @@ using namespace garden::companion;
 using namespace Gdiplus;
 int main(int argc,char**){
     _set_error_mode(_OUT_TO_STDERR);
+    const wchar_t* expected[]{L"艾玛·伍兹",L"PerVade.Emma",L"长夏永不凋落",L"异想Hello Kitty",
+                              L"维丽斯",L"初晴",L"旧装扮",L"郁金香之梦"};
+    for(int id=0;id<int(std::size(expected));++id)assert(std::wstring(outfit(id))==expected[id]);
+    assert(std::wstring(outfit(-1))==L"旧装扮");
     HDESK desktop=nullptr;
     if(argc>1){
         auto name=std::wstring(L"Garden.Journal.Test.")+std::to_wstring(GetCurrentProcessId());
@@ -61,6 +65,11 @@ int main(int argc,char**){
         preview(p,L"build/garden-journal.png",1.5f);
         p.detail=s.days.front().entries.back();
         preview(p,L"build/garden-journal-detail.png",1.f);
+        auto group=p;
+        group.detail->kind=Kind::Meal;
+        group.detail->costumes={1,3,2,7,5,0,4,1};
+        group.detail->count=2;
+        preview(group,L"build/garden-journal-group.png",1.5f);
         if(desktop){
             HWND owner=CreateWindowW(L"STATIC",L"",WS_POPUP,0,0,100,100,nullptr,nullptr,nullptr,nullptr);
             assert(owner);

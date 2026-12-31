@@ -1,7 +1,5 @@
-// The 350x321 profile supplied with the costume has the tragus at
-// x=129, a cool bridge near x=279 and a short warm tip at (294,223).
-// Use the measured gradients in local depth, independent of which side
-// is facing the viewer, without projecting the finger across the nose.
+// Depth falloff follows the seated turn at 53 s. The cheek pins have
+// their own geometry, so only the short lip crease needs a pigment mask.
 inline unsigned profileKitty(unsigned rgb,float u,float v,float depth,float amount) {
     float x=std::abs(u);
     auto bell=[](float dx,float dy){
@@ -9,22 +7,17 @@ inline unsigned profileKitty(unsigned rgb,float u,float v,float depth,float amou
         return w*w;
     };
     float under=smooth((v-276)/31);
-    unsigned cheek=mixRGB(0xe1a9ab,0xeabac1,smooth((depth+2)/28));
-    cheek=mixRGB(cheek,0xd597a0,.47f*bell((depth+9)/13,(v-214)/26));
-    cheek=mixRGB(cheek,0xeacece,smooth((depth-24)/12));
-    cheek=mixRGB(cheek,0xe6b8bd,under*.73f);
-    cheek=mixRGB(cheek,0xebb2b6,bell((depth-26)/8,(v-235)/29)*.75f);
-    float bridge=smooth((depth-33)/6)*smooth((251-v)/18);
-    cheek=mixRGB(cheek,0xdfc9cf,bridge);
-    float nose=smooth((depth-35)/5)*bell((v-251)/12,(depth-41)/8);
-    cheek=mixRGB(cheek,0xe8a1b1,nose);
-    // Retain the embroidery and the curved lip crease on both sides.
-    float detail=std::max(bell((x-46)/34,(v-237)/17),bell(x/27,(v-271)/9));
-    float mark=smooth((float((rgb>>16)&255)-float((rgb>>8)&255)-42)/38);
-    float pigment=smooth((v-224)/8)*(1-smooth((v-243)/5))*smooth((x-21)/11);
-    float lip=bell(x/30,(v-271)/8);
-    float keep=std::max({detail*.6f,pigment*mark,lip*.9f});
-    float exposure=amount*smooth((v-150)/21)*(.92f-.76f*keep);
+    unsigned cheek=mixRGB(0xc68386,0xf4c3b8,smooth((depth+17)/42));
+    cheek=mixRGB(cheek,0xae636f,.38f*bell((depth+9)/16,(v-214)/30));
+    cheek=mixRGB(cheek,0xf5d5cc,smooth((depth-23)/13));
+    cheek=mixRGB(cheek,0xd89592,under*.53f);
+    cheek=mixRGB(cheek,0xf39291,bell((depth-26)/13,(v-237)/32)*.60f);
+    float bridge=smooth((depth-33)/7)*smooth((249-v)/12);
+    cheek=mixRGB(cheek,0xffedea,bridge);
+    float nose=smooth((depth-36)/7)*bell((v-248)/12,(depth-44)/9);
+    cheek=mixRGB(cheek,0xe89dac,nose);
+    float lip=bell(x/30,(v-271)/9)*smooth((depth-24)/8);
+    float exposure=amount*smooth((v-150)/21)*(.95f-.71f*lip);
     unsigned out=mixRGB(rgb,cheek,exposure);
     float edge=smooth((depth-31)/2.5f)*smooth((37-depth)/1.8f);
     float crease=v-270.7f-.86f*(depth-32);

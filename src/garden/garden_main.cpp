@@ -10,6 +10,7 @@
 #include "journal.h"
 #include "study_panel.h"
 #include "interaction_window.h"
+#include "touch_lines.h"
 #include <thread>
 #include <commdlg.h>
 #include <shellapi.h>
@@ -37,11 +38,10 @@ enum Command:UINT {
     CheckUpdate,GetUpdate,InstallUpdate,Automatic,RemindOnly,ManualCheck,ToggleReminder,
     Move=100,Zoom=1000,Alpha=2000
 };
-constexpr const wchar_t* roleNames[]{L"经典园丁",L"偶像园丁",L"宁芙奖园丁",L"异想Hello Kitty",L"维丽斯",L"初晴",L"郁金香之梦"};
 constexpr int appIcon=101;
 constexpr int roleIcons[]{appIcon,103,104,109,111,113,117};
 static_assert(roleIcons[costumeIndex(int(Costume::Classic))]==appIcon);
-static_assert(std::size(roleNames)==costumeCount && std::size(roleIcons)==std::size(roleNames));
+static_assert(std::size(roleIcons)==costumeCount);
 static_assert(Tulip-Classic==costumeCount-1 && AddTulip-AddClassic==Tulip-Classic);
 #include "interaction_pages.inl"
 
@@ -111,6 +111,7 @@ class App:private FrameClock {
              panelFocusMinutes!=shared->focusedMinutes(companion::awakeTime()))))syncQuick();
         bool force=dt==0;
         int desired=down?Pet::motionFps:garden.rate();
+        if(reaction.active() && !dragged)desired=reaction.continuous()?60:120;
         if(visitor)desired=std::max(visitor->rate(),desired);
         // Keep a whole number of display intervals per rendered pose.
         // E.g. on a 165 Hz monitor animate at 82.5 Hz with no timer drift.
@@ -129,13 +130,15 @@ class App:private FrameClock {
         if(hidden||modal || !ready)return;
         auto f=garden.frame();
         f.live=true;
+        if(reaction.active() && f.scene==Scene::Idle)f.reaction=reaction.sample(secondsNow());
         double x=pet.x,y=pet.y-std::min(f.lift()*size,double(std::max(0,pet.y-area.top)));
         POINT pos{LONG(std::round(x)),LONG(std::round(y))};
         BYTE opacity=BYTE(prefs.opacity*255/100);
         speech.follow(dt,pos,size,area,opacity);
         // Publish translations at the start of every high-refresh tick.
         // Waiting for the new pose on alternate ticks introduces judder.
-        int skip=(down || garden.flying() || garden.scene==Scene::Jump) ? std::max(0,(fps+47)/96-1):0;
+        const int skip=touch::skipPoses(fps,(down && !reaction.active()) ||
+                                        garden.flying() || garden.scene==Scene::Jump);
         if(!force && garden.scene==painted && skip) {
             SetWindowPos(hwnd,nullptr,pos.x,pos.y,0,0,SWP_NOACTIVATE|SWP_NOSIZE|SWP_NOZORDER);
             if(reuse>0){--reuse;return;}
@@ -157,7 +160,7 @@ class App:private FrameClock {
         snacks.cancel(garden);
         endGreeting();
         quick.close();
-        if(!visible){interrupt();journal.close();lessons.close();badge.close();}
+        if(!visible){end(true);interrupt();journal.close();lessons.close();badge.close();}
         hidden=!visible && trayReady;
         speech.hide();
         if(!hidden)place();
@@ -200,13 +203,22 @@ class App:private FrameClock {
     }
     void move() {
         POINT pt=cursor();
-        drag.sample(pt.x,pt.y,secondsNow());
+        if(touchLocked)return;
         int dx=pt.x-press.x,dy=pt.y-press.y;
         if(!dragged) {
-            if(std::abs(dx)<GetSystemMetrics(SM_CXDRAG)&&std::abs(dy)<GetSystemMetrics(SM_CYDRAG))return;
-            interrupt();preview=false;
+            // A mouse message can arrive after the threshold and before
+            // the next display tick. Classify it by elapsed press time.
+            const bool pendingHold=!twice && pressedPart.canHold() && reaction.active();
+            if((dx || dy) && pendingHold)previewTouch();
+            if(!touch::startDrag(dx,dy,GetSystemMetrics(SM_CXDRAG),GetSystemMetrics(SM_CYDRAG),
+                                 size,pendingHold,touchLocked)){
+                if(!touchLocked)drag.sample(pt.x,pt.y,secondsNow());
+                return;
+            }
+            interrupt();
             dragged=true;speech.hide();garden.play(Scene::Carry);
         }
+        drag.sample(pt.x,pt.y,secondsNow());
         pet.x=origin.x+dx;pet.y=origin.y+dy;
         pet.pose.lean=std::clamp(-drag.velocity().x/(size*7.),-1.,1.);
     }
@@ -421,32 +433,33 @@ class App:private FrameClock {
         AppendMenuW(root,MF_POPUP|(full?MF_GRAYED:0),reinterpret_cast<UINT_PTR>(roles),
                     full?L"添加角色（已满）":L"添加角色");
         HMENU wardrobe=CreatePopupMenu();
-        AppendMenuW(wardrobe,MF_STRING,Tulip,L"郁金香之梦");
-        AppendMenuW(wardrobe,MF_STRING,Chuqing,L"初晴");
-        AppendMenuW(wardrobe,MF_STRING,Wilis,L"维丽斯");
-        AppendMenuW(wardrobe,MF_STRING,Kitty,L"异想Hello Kitty");
-        AppendMenuW(wardrobe,MF_STRING,Nymph,L"宁芙奖");
-        AppendMenuW(wardrobe,MF_STRING,Idol,L"偶像系列");
-        AppendMenuW(wardrobe,MF_STRING,Classic,L"经典园丁");
+        for(int i=costumeCount-1;i>=0;--i)
+            AppendMenuW(wardrobe,MF_STRING,Classic+i,roleNames[i]);
         CheckMenuRadioItem(wardrobe,Classic,Tulip,Classic+costumeIndex(prefs.costume),MF_BYCOMMAND);
         AppendMenuW(root,MF_POPUP|(surface.artist.custom()?MF_GRAYED:0),
                     reinterpret_cast<UINT_PTR>(wardrobe),L"皮肤");
+        auto special=[&](UINT id,const wchar_t* action,Scene scene){
+            auto label=std::wstring(roleNames[costumeIndex(prefs.costume)])+L" · "+action;
+            item(id,label.c_str(),garden.scene==scene);
+        };
         if(!garden.asleep() && entryScene()==Scene::IdolEntry) {
-            item(ReplayEntry,L"偶像 · 星光开场",garden.scene==Scene::IdolEntry);
-            item(PlayIdolBloom,L"偶像 · 荆棘花绽",garden.scene==Scene::IdolBloom);
+            special(ReplayEntry,L"星光开场",Scene::IdolEntry);
+            special(PlayIdolBloom,L"荆棘花绽",Scene::IdolBloom);
         } else if(!garden.asleep() && entryScene()==Scene::NymphEntry) {
-            item(ReplayEntry,L"宁芙奖 · 踏花迎夏",garden.scene==Scene::NymphEntry);
-            item(PlaySwing,L"宁芙奖 · 花藤秋千",garden.scene==Scene::NymphSwing);
-            item(PlayWard,L"宁芙奖 · 花灵守护",garden.scene==Scene::NymphWard);
+            special(ReplayEntry,L"踏花迎夏",Scene::NymphEntry);
+            special(PlaySwing,L"花藤秋千",Scene::NymphSwing);
+            special(PlayWard,L"花灵守护",Scene::NymphWard);
         } else if(!garden.asleep() && entryScene()==Scene::TulipEntry) {
-            item(ReplayEntry,L"郁金香之梦 · 采露献花",garden.scene==Scene::TulipEntry);
+            special(ReplayEntry,L"采露献花",Scene::TulipEntry);
         } else if(!garden.asleep() && entryScene()==Scene::ChuqingEntry) {
-            item(ReplayEntry,L"初晴 · 伞下飞花",garden.scene==Scene::ChuqingEntry);
-            item(PlayBreeze,L"初晴 · 扶帽回眸",garden.scene==Scene::ChuqingBreeze);
-            item(PlayChase,L"初晴 · 追风拾帽",garden.scene==Scene::ChuqingChase);
-        } else if(!garden.asleep() && hasEntry())item(ReplayEntry,entryScene()==Scene::WilisBloom?L"维丽斯 · 蓝花之舞":L"重播专属出场");
-        choicesMenu(L"个性动作",0,16);
-        choicesMenu(L"日常动作",16,int(std::size(choices)));
+            special(ReplayEntry,L"伞下飞花",Scene::ChuqingEntry);
+            special(PlayBreeze,L"扶帽回眸",Scene::ChuqingBreeze);
+            special(PlayChase,L"追风拾帽",Scene::ChuqingChase);
+        } else if(!garden.asleep() && entryScene()==Scene::WilisBloom) {
+            special(ReplayEntry,L"蓝花之舞",Scene::WilisBloom);
+        } else if(!garden.asleep() && hasEntry())item(ReplayEntry,L"重播专属出场");
+        choicesMenu(L"个性动作",0,personalityCount);
+        choicesMenu(L"日常动作",personalityCount,int(std::size(choices)));
         item(Nap,garden.asleep()?L"叫醒":L"休息");
         line();
         auto login=startup::Entry::current().state();
@@ -518,7 +531,7 @@ class App:private FrameClock {
             return 0;
         case WM_MOUSELEAVE:tracking=false;return 0;
         case WM_MOUSEHOVER:
-            if(!down&&!modal&&!hidden&&!pass&&garden.scene==Scene::Idle) {
+            if(!down&&!modal&&!hidden&&!pass&&!reaction.active()&&garden.scene==Scene::Idle) {
                 garden.play(Scene::Nod);refresh();
             }
             return 0;
@@ -528,6 +541,7 @@ class App:private FrameClock {
             end(true);return 0;
         case WM_CAPTURECHANGED:end(true);return 0;
         case WM_RBUTTONUP:
+            replies.cancel();
             interactionMenu();
             return 0;
         case WM_MOUSEACTIVATE:return MA_NOACTIVATE;

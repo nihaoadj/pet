@@ -6,12 +6,17 @@
 
 using namespace garden;
 namespace {
+constexpr Food order[]{Food::Strawberry,Food::Cookie,Food::Milk,Food::IceCream,
+                       Food::Chicken,Food::MilkTea,Food::Cake,Food::Pizza};
+static_assert(std::size(order)==std::size(treats));
 void arrangement(){
     using namespace feeding;
-    for(int i=0;i<8;++i) {
-        auto center=tileCenter(i);
+    for(int i=0;i<int(std::size(order));++i) {
+        const auto id=int(order[i]);
+        auto center=tileCenter(id);
         assert(center.x==53+82*(i%4) && center.y==68+88*(i/4));
-        assert(choiceAt(float(center.x),float(center.y))==i);
+        assert(choiceAt(float(center.x),float(center.y))==id);
+        if(i)assert(treats[int(order[i-1])].seconds<=treats[id].seconds);
     }
     assert(choiceAt(330,21)==closeButton);
     assert(choiceAt(214,202)==editButton);
@@ -112,7 +117,7 @@ struct TrayTest {
         for(int i=0;i<8;++i){
             open({0,0,284,212});
             click(53+82*(i%4),68+88*(i/4));
-            assert(requests==i+1 && int(item)==i && invited==2 && !share);
+            assert(requests==i+1 && item==order[i] && invited==2 && !share);
             assert(!IsWindowVisible(panel) && pet.scene==Scene::Offer && pet.serving.selected);
             if(item==Food::Cake)assert(code==79 && pet.serving.recipe==79);
             tray.cancel(pet);

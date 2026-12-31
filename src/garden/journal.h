@@ -8,9 +8,7 @@
 namespace garden::companion {
 inline const wchar_t* outfit(int i){
     if(int(costumeFrom(i))!=i)return L"旧装扮";
-    constexpr const wchar_t* names[]{L"经典",L"偶像",L"宁芙",L"凯蒂",L"维丽斯",L"初晴",L"郁金香"};
-    static_assert(std::size(names)==costumeCount);
-    return names[costumeIndex(i)];
+    return roleNames[costumeIndex(i)];
 }
 inline std::wstring itemName(const Entry& e){
     if(e.detail==int(Food::MilkTea) && e.recipe!=milkTeaRecipe)return L"糖果";
@@ -256,12 +254,16 @@ public:
         if(pg.detail){
             auto& e=*pg.detail;
             pill(12,75,244,173,white);
-            flower(134,93,3,peach);
-            text(14,112,240,memory(e),ink,0,true);
-            if(cake(e))text(14,139,240,flavor(e.recipe),muted,-1,true);
-            text(14,166,240,who(e,0,4),leaf,-1,true);
-            text(14,186,240,who(e,4,8),leaf,-1,true);
-            if(e.count>1)text(14,213,240,L"共 "+to_wstring(e.count)+L" 次",muted,-1,true);
+            // A pair of full outfit names fits each line, including the Latin titles.
+            int lines=int(e.costumes.size()+1)/2;
+            int shift=std::max(0,lines-2)*7;
+            flower(134,93-shift/2,3,peach);
+            text(14,112-shift,240,memory(e),ink,0,true);
+            if(cake(e))text(14,139-shift,240,flavor(e.recipe),muted,-1,true);
+            int y=166-shift-(lines>2?7:0);
+            for(int i=0;i<lines;++i)
+                text(14,y+i*18,240,who(e,i*2,i*2+2),leaf,-1,true);
+            if(e.count>1)text(14,217,240,L"共 "+to_wstring(e.count)+L" 次",muted,-1,true);
             g.Restore(original);
             return;
         }
@@ -281,7 +283,8 @@ public:
             box(12,y,244,48,white);
             box(12,y,3,48,e.kind==Kind::Meal?peach:e.kind==Kind::Focus?0xff76a3b1:leaf);
             text(20,y+1,218,memory(e));
-            std::wstring detail=who(e,0,8);
+            std::wstring detail=e.costumes.size()>2?
+                who(e,0,1)+L" 等 "+to_wstring(e.costumes.size())+L" 位":who(e,0,2);
             if(e.count>1)detail=L"×"+to_wstring(e.count)+L"  "+detail;
             text(20,y+22,218,detail,muted,-1);
             arrow(245,y+23,1,0xffacbeac);

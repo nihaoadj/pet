@@ -303,6 +303,7 @@ bool Model::tulipHold(int i,P wrist,P grasp) {
     const float offer=span(t,12.48f,12.89f,13.48f,14.07f);
     float flower=tulipFlowerWeight*(i?offer:1);
     float basket=tulipBasketWeight*(t>=0?(i?1:tulipTogether):(i?tulipTogether:1.f));
+    if(i)basket*=1-freePalm;
     if(std::max(basket,flower)<.08f)return false;
     // A bare hand wraps around the stem or the bar. A small chain hangs
     // between the cuff and a ring on the middle finger.
@@ -345,7 +346,7 @@ void Model::tulipProps(const Rig& r) {
     float t=tulipAge;
     if(tulipBasketWeight>.02f){
         P held=tulipPalms[t>=0?1:0];
-        P center=mix(held,(tulipPalms[0]+tulipPalms[1])*.5f,tulipTogether);
+        P center=mix(held,(tulipPalms[0]+tulipPalms[1])*.5f,tulipTogether*(1-freePalm));
         float spin=tulipSpin*std::sin(7*t);
         float tilt=3.f*std::sin(2.4f*stageTime)-14*r.gait.weight*r.gait.swing;
         tilt-=16*span(t,atFrame(104),atFrame(116),atFrame(120),atFrame(130));

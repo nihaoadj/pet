@@ -25,6 +25,42 @@ int main(){
     auto data=root/L"companion.dat",folder=root/L"backups",marker=root/L"last-build";
     auto temp=root/L"companion.tmp",copy=root/L"导出.dat";
     State s;
+    // Use a new directory directly under LocalAppData. On packaged Windows
+    // this exercises the drive-redirection case that Temp does not cover.
+    wchar_t local[32768]{};
+    auto n=GetEnvironmentVariableW(L"LOCALAPPDATA",local,DWORD(std::size(local)));
+    if(n && n<std::size(local)){
+        auto profile=fs::path(local)/root.filename();
+        assert(fs::create_directory(profile));
+        const auto rescue=profile/L"emergency.dat",mainFile=profile/L"companion.dat";
+        {
+            State saved;
+            Archive a;
+            assert(a.open(profile,saved)==Load::Fresh);
+            saved.xp=14;assert(a.save(saved,120,true) && !a.backupFailed);
+            auto original=bytes(mainFile);
+            saved.xp=18;assert(a.save(saved,120,true) && bytes(mainFile)!=original);
+            auto copyPath=profile/L"test-export.dat";
+            assert(a.exportTo(copyPath,saved)==Transfer::Exported);
+            saved.xp=22;
+            assert(a.exportTo(copyPath,saved)==Transfer::Exists);
+            assert(bytes(copyPath)==bytes(mainFile));
+            auto held=CreateFileW(mainFile.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+            assert(held!=INVALID_HANDLE_VALUE && !a.save(saved,120,true));
+            assert(CloseHandle(held));
+            assert(bytes(mainFile)==bytes(copyPath) && !fs::exists(profile/L"companion.tmp"));
+            Sleep(20);
+            assert(a.rescue(saved) && fs::exists(rescue));
+        }
+        {
+            State restored;
+            Archive a;
+            assert(a.open(profile,restored)==Load::Loaded && a.recovered && restored.xp==22);
+            assert(!fs::exists(rescue));
+        }
+        fs::remove_all(profile);
+        puts("PASS: LocalAppData atomic save/replace, locked destination, export collision and rescue");
+    }
     {
         // A corrupt profile without a fallback must never turn into a fresh game.
         std::ofstream(data)<<"broken";

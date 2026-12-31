@@ -72,6 +72,32 @@ void panelAt(Graphics& g,int x,int y,const feeding::TrayView& view,int active,bo
     g.Restore(saved);
 }
 bool traySheet(){
+    Bitmap menu(feeding::panelWidth*3/2,feeding::panelHeight*3/2,PixelFormat32bppPARGB);
+    {
+        Graphics g(&menu);
+        g.Clear(Color(0u));g.ScaleTransform(1.5f,1.5f);
+        feeding::TrayView view;
+        feeding::TrayPainter(g,view,-1).draw();
+    }
+    if(menu.Save(L"build/gardener-food-order.png",&png)!=Ok)return false;
+    Bitmap rewards(1098,592,PixelFormat32bppPARGB);
+    {
+        Graphics g(&rewards);g.Clear(Color(0xffe6ecde));
+        for(int i=0;i<6;++i){
+            feeding::TrayView view;
+            view.recipe=view.draft=view.favoriteRecipe=47;
+            constexpr int levels[]{20,60,100,94,99,60};
+            view.satiety=levels[i];
+            if(i==3)view.page=feeding::Page::Recipe;
+            if(i==5){
+                view.page=feeding::Page::Guests;view.food=Food::Pizza;
+                view.available=view.guests=7;
+                for(int j=0;j<3;++j)view.names[j]=roleNames[j];
+            }
+            panelAt(g,183+(i%3)*366,7+(i/3)*296,view,i==1?int(Food::Cake):i==4?int(Food::Strawberry):-1);
+        }
+    }
+    if(rewards.Save(L"build/gardener-meal-rewards.png",&png)!=Ok)return false;
     Bitmap picture(1098,592,PixelFormat32bppPARGB);
     {
         Graphics g(&picture);
@@ -81,8 +107,8 @@ bool traySheet(){
             view.available=0x7f;
             view.slot=1;
             view.guests=7;
-            view.names={L"经典园丁",L"异想Hello Kitty",L"宁芙奖园丁",L"维丽斯",L"偶像园丁",
-                        L"维丽斯",L"经典园丁",L"宁芙奖园丁"};
+            constexpr int guests[]{0,3,2,4,1,4,0,2};
+            for(size_t j=0;j<std::size(guests);++j)view.names[j]=roleNames[guests[j]];
             view.draft=47;
             view.favorites.set(47);
             if(i==1)view.page=feeding::Page::Recipe;
@@ -109,7 +135,7 @@ bool sheet(Painter& artist) {
         panelAt(g,w/2,24,menu,-1);
         menu.page=feeding::Page::Guests;
         menu.available=(1u<<costumeCount)-1;menu.guests=7;
-        menu.names={L"经典园丁",L"偶像园丁",L"宁芙奖园丁",L"异想Hello Kitty",L"维丽斯",L"初晴",L"郁金香之梦"};
+        for(int i=0;i<costumeCount;++i)menu.names[i]=roleNames[i];
         panelAt(g,w-224,24,menu,-1);
         constexpr Food menuItems[]{Food::MilkTea,Food::Chicken,Food::Cake,Food::Milk,Food::Pizza,Food::Cookie,Food::IceCream};
         constexpr float times[]{2.1f,1.52f,2.01f,1.5f,1.99f,1.62f,1.25f};

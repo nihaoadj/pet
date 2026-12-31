@@ -119,10 +119,22 @@ auto Model::nymphPose(const Rig& r) const {
 
 void Model::nymphHead(const Rig& r) {
     const auto pose=nymphPose(r);
+    const float slant=std::abs(project({pose({1,0,0})}).z-project({pose({0,0,0})}).z);
+    // At 17.30 s the cheek tapers almost straight past the smile, then
+    // rolls under the chin. Correct the foreshortening during that turn
+    // without moving the frontal portrait or the fully side-on nose.
+    const float oblique=smooth((slant-.46f)/.24f)*smooth((1.f-slant)/.22f);
     auto map=[&](float x,float y,float z) {
         float lower=std::max(0.f,(y-214)/59.5f);
         float drop=1.88f*lower*std::sqrt(lower);
-        return pose({(x-132.4f)*.459f,(y-275)*.454f+1.25f+drop,z});
+        drop+=oblique*1.84f*smooth((y-217)/57);
+        // Give the cheek a little breadth below the eye rim. Carry its
+        // weight around to the underside, leaving the lip and chin free.
+        float dx=x-132.4f;
+        float cheek=oblique*smooth((y-201)/36)*smooth((274-y)/18);
+        float breadth=1+.082f*cheek*smooth((std::abs(dx)-8)/22);
+        drop+=2.95f*cheek*smooth((35-z)/10);
+        return pose({dx*.459f*breadth,(y-275)*.454f+1.25f+drop,z});
     };
     // Ease the mandibular angle into the chin. Keep the front of each
     // ring at the lip depth, allowing the underside to extend back to
@@ -149,6 +161,9 @@ void Model::nymphHead(const Rig& r) {
         // Carry the curvature of the forehead down through both temples.
         // Set each button on its own bevel with a near-flat enamel centre.
         float fullness=.32f+.2f*smooth((v-192)/29);
+        // Ease only the bulge beside the smile. The centre line and the
+        // seam with the underside stay at the original ring depths.
+        fullness-=oblique*.22f*smooth((v-205)/30)*smooth((264-v)/11);
         float depth=h.axis+h.front*z*(1+fullness*(1-z));
         float ex=side-39.75f,ey=v-183;
         float disk=std::max(0.f,1-(ex*ex+ey*ey)/676);
@@ -175,7 +190,6 @@ void Model::nymphHead(const Rig& r) {
     const auto middle=project({pose({0,-9,26})});
     // A frontal chin casts soft shade across the throat. Turning reveals
     // the darker edge on the near side, including during the spinning pose.
-    const float slant=std::abs(project({pose({1,0,0})}).z-project({pose({0,0,0})}).z);
     const float contrast=.18f+.82f*smooth(slant/.41f);
     const float falloff=1.f/(1.f+2.3f*scale*ratio);
     const float extent=42*scale*ratio;

@@ -70,8 +70,8 @@ inline Layout layout(UINT page,const Info& info,const companion::State& s){
             }
         }else{
             int cols=page==Daily?3:4,step=246/cols,dy=page==Daily?64:48;
-            for(int i=0;i<(page==Daily?int(std::size(choices))-16:16);++i){
-                int j=i+(page==Daily?16:0);
+            for(int i=0;i<(page==Daily?int(std::size(choices))-personalityCount:personalityCount);++i){
+                int j=i+(page==Daily?personalityCount:0);
                 auto& choice=choices[j];
                 button(Move+j,info.custom && choice.scene==Scene::Still?L"固定立绘":choice.label,
                     14+i%cols*step,106+i/cols*dy,step-5,dy-7,Kind::Button,-1,true,choice.scene==info.scene);
@@ -85,11 +85,10 @@ inline Layout layout(UINT page,const Info& info,const companion::State& s){
         }else{
             constexpr int columns=3,side=76,step=side+6;
             for(int i=0;i<costumeCount;++i){
-                std::wstring name=costumes[i]==Costume::Kitty?L"Hello Kitty":roleNames[i];
                 // Centre a short row without stretching its portraits or hit targets.
                 int line=i/columns,used=std::min(columns,costumeCount-line*columns);
                 int x=14+(columns-used)*step/2+i%columns*step;
-                button((page==Add?AddClassic:Classic)+i,name,x,57+line*81,side,side,Kind::Portrait,
+                button((page==Add?AddClassic:Classic)+i,roleNames[i],x,57+line*81,side,side,Kind::Portrait,
                        i,page!=Add || info.count<int(Roster::capacity),page==Closet && i==info.skin);
             }
         }

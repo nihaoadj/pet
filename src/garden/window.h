@@ -23,7 +23,7 @@ public:
 class Speech : private Layer {
     HWND window=nullptr;
     int w=0,h=0;
-    double age=0;
+    double age=0,lifetime=3.1;
     POINT last{};
     BYTE opacity=0;
 public:
@@ -33,7 +33,7 @@ public:
         if(active())ShowWindow(window,SW_HIDE);
         opacity=0;
     }
-    void say(HWND owner,const wchar_t* line) {
+    void say(HWND owner,const wchar_t* line,double duration=3.1) {
         using namespace Gdiplus;
         if(!window) {
             DWORD ex=WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_LAYERED|WS_EX_TRANSPARENT;
@@ -64,13 +64,13 @@ public:
             format.SetAlignment(StringAlignmentCenter);format.SetLineAlignment(StringAlignmentCenter);
             g.DrawString(line,-1,&font,RectF(0,0,float(w),float(h)),&format,&text);
         }
-        opacity=1;age=0;
+        opacity=1;age=0;lifetime=duration;
     }
     void follow(double dt,POINT p,int size,const Area& a,BYTE alpha) {
         if(!active())return;
         age+=dt;
-        if(age>3.1) {hide();return;}
-        double fade=std::clamp(std::min((age+.012)/.14,(3.1-age)/.24),0.,1.);
+        if(age>lifetime) {hide();return;}
+        double fade=std::clamp(std::min((age+.012)/.14,(lifetime-age)/.24),0.,1.);
         BYTE next=BYTE(std::clamp(int(fade*alpha),2,255));
         int top=p.y+size/12-h-int(fade*5);
         if(top<a.top)top=p.y+size-h;

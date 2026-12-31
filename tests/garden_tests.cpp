@@ -857,6 +857,52 @@ void wardrobeChecks(Painter& artist) {
         assert(image[198*width+305] && !image[201*width+305]);
     }
     puts("PASS: Nymph three-quarter eye slope, cheek and chin-to-ear contour");
+    // The two feedback shots match a right turn in Dance and a left
+    // stride. In the 17.30 s crop (440,86) the button centres are at
+    // (133.5,102.2) and (170.2,95.0). Register the outline to the 672 px
+    // Dance frame by their midpoint and horizontal span, without rotation.
+    {
+        constexpr int width=672;
+        auto dance=render(width,{{Action::Idle,2.942,2.442,0,0,1},Scene::Dance});
+        auto walk=render(width,{{Action::Idle,1.68,1.18,0,0,-1},Scene::Walk});
+        auto edge=[width](const auto& image,int x,int y,int step) {
+            for(int i=0;i<30;++i,x+=step) {
+                unsigned p=image[y*width+x];
+                int red=(p>>16)&255,green=(p>>8)&255;
+                if(red<144 || red<=green)return x;
+            }
+            return -1;
+        };
+        // Sample every third row below the cheek. An early inward bend
+        // loses the last few rows even when the mouth still lines up.
+        constexpr float outline[]{395,394.1f,391.5f,389.7f,388,386.2f,384.5f,382.7f,379.2f};
+        for(int i=0;i<int(std::size(outline));++i) {
+            int right=edge(dance,374,176+3*i,1);
+            int left=edge(walk,294,180+3*i,-1);
+            assert(std::abs(right-outline[i])<2.25f);
+            // Absolute eye midpoints differ, and the walking head tilts
+            // further. Allow three pixels for that tilt and pixel rounding.
+            assert(std::abs((right-381)-(288-left))<=3);
+        }
+        // The near cheek used to disappear into the neck shadow. Average
+        // the visible depth below the eye line over ten columns so a
+        // single step in the pixel outline cannot decide the result.
+        auto cheekDepth=[width](const auto& image,int cx,int cy,int facing) {
+            int sum=0;
+            for(int k=20;k<30;++k) {
+                int x=cx-facing*k,h=35;
+                for(;h<60;++h) {
+                    unsigned p=image[(cy+h)*width+x];
+                    if(((p>>16)&255)<196 || ((p>>8)&255)<137)break;
+                }
+                sum+=h;
+            }
+            return sum/10.f;
+        };
+        assert(std::abs(cheekDepth(dance,381,145,1)-49.f)<1.6f);
+        assert(std::abs(cheekDepth(walk,288,150,-1)-47.5f)<1.6f);
+    }
+    puts("PASS: Nymph cheek fullness and smile-to-chin taper in Dance and Walk");
     // Check both sides of the native grid thresholds and return to small
     // sizes after reallocating the depth and material buffers.
     for(int width:{84,126,159,160,168,300,319,320,336,671,672,673,756,1008})stand(width);
@@ -928,12 +974,19 @@ void kittyTurns() {
     auto facing=[](const Rig& r){return r.yaw+r.look;};
     // Turning points of the gaze, relative to the wardrobe cut. Lead
     // with the head, follow with the shoulders, then look up again.
-    Rig frontArc=pose(2.54f),cross=pose(3.12f),rearArc=pose(3.53f),back=pose(4.36f);
+    constexpr float lead=welcome::lead;
+    Rig frontArc=pose(lead+2.54f),cross=pose(lead+3.12f),rearArc=pose(lead+3.53f),back=pose(lead+4.36f);
     assert(facing(frontArc)>25 && frontArc.yaw<13);
     assert(facing(cross)<-42 && cross.yaw>-10);
     assert(facing(rearArc)<-94 && rearArc.yaw<-30 && rearArc.nod*28>15);
     assert(std::abs(facing(back))<10 && back.nod*28<8);
-    assert(welcome::hairLag(3.12f)>2 && welcome::hairLag(4.05f)<-1);
+    assert(welcome::hairLag(lead+3.12f)>2 && welcome::hairLag(lead+4.05f)<-1);
+    assert(facing(pose(0))<-30 && facing(pose(.94f))>8);
+    assert(welcome::path(0).x<-120 && welcome::path(.52f).y<120);
+    assert(welcome::path(1).x>40 && welcome::path(1).y>150);
+    assert(welcome::blink(2.76f)>.99f && !welcome::blink(3.1f));
+    assert(welcome::grip(-2.f)>.99f && welcome::grip(-.84f)>.99f);
+    assert(welcome::winding(-2.5f)==0 && welcome::winding(-1.4f)==1 && welcome::winding(0)==2);
     auto spin=[](float t){
         Frame f{{Action::Idle,t,t},Scene::Toolbox};
         return welcome::gesture(f,solve(f));
@@ -961,6 +1014,7 @@ void kittyTurns() {
                 rotation=nextSpin;
             }
             assert(hz*std::abs(step.yaw-toy.yaw)<320);
+            assert(hz*std::abs(step.roll-toy.roll)<370);
             assert(hz*std::abs(step.x-toy.x)<340 && hz*std::abs(step.y-toy.y)<1420);
             assert(step.size>=0 && step.size<=1);
             lastRate=rate;
@@ -972,6 +1026,7 @@ void kittyTurns() {
 
 void kittyChecks(Painter& artist) {
     kittyTurns();
+    artist.pixelStyle(true);
     artist.costume(Costume::Kitty);
     for(int n:{84,126,168,189,252,300,315,378,504,672,756}) {
         std::vector<unsigned> px(n*n+1,0x12345678);
@@ -1005,10 +1060,54 @@ void kittyChecks(Painter& artist) {
                 bright+=int(((c>>16)&255)>213 && ((c>>8)&255)>160 && (c&255)>160);
             }
             assert(bright<6);
+            // 10 s frontal close-up scaled to the 44 px button spacing.
+            // Trace both sides through the mouth rather than accepting
+            // a straight slope from the nose down to a pointed chin.
+            auto cheekSpan=[&](int y){
+                int width=0;
+                for(int side:{-1,1}){
+                    int x=8;
+                    for(;x<49;++x){
+                        auto p=px[y*n+328+side*x];
+                        if((p>>16&255)<151 || int(p>>8&255)-int(p&255)>13)break;
+                    }
+                    width+=x;
+                }
+                return width;
+            };
+            constexpr int span[]{68,65,62,58,53,47,42};
+            for(int i=0;i<7;++i)
+                assert(std::abs(cheekSpan(161+3*i)-span[i])<=3);
+            // The lower edge now turns under just above the collar.
+            auto green=[&](int y){return int(px[y*n+328]>>8&255);};
+            assert(green(183)-green(186)>24 && std::abs(green(187)-green(189))<9);
+            // In the 10 s portrait the curl separates from the cheek
+            // below the pins. The nape must not fill this opening.
+            for(int side:{-1,1}) {
+                for(int y:{170,172,174}) {
+                    auto at=[&](int d){return px[y*n+328+side*d];};
+                    assert(at(19) && at(36));
+                    int air=0;
+                    for(int d=20;d<36;++d)air+=!at(d);
+                    assert(air>=2 && air<=9);
+                }
+            }
+        }
+        if(n==168) {
+            for(int side:{-1,1}) {
+                bool gap=false;
+                for(int y=42;y<=43;++y)
+                    for(int x=6;x<=8;++x)
+                        gap|=!px[y*n+82+side*x];
+                assert(gap);
+            }
         }
         if(n>=168) {
             for(int x:{226,259}) {
-                assert(count(x-12,84,x+12,116,[](int r,int g,int b){return r<135 && b>r+31 && b>g+20;})>2);
+                // The 6.38 s swatch is dark navy (mean B-R ~22), with
+                // an ivory rim. Check the enamel and the white cross.
+                assert(count(x-12,84,x+12,116,[](int r,int g,int b){return r<126 && b>r+16 && b>g+13;})>2);
+                assert(count(x-6,95,x+6,108,white)>0);
                 assert(count(x-17,32,x+20,76,white)>5);
             }
             assert(count(202,240,296,325,pink)>n*n/115);
@@ -1021,8 +1120,11 @@ void kittyChecks(Painter& artist) {
         artist.costume(Costume::Kitty);
         render({{},Scene::Still});
         assert(px==still);
+        for(double age:{0.,.25,.49,.69,1.15,1.95,2.76,3.14,3.82})
+            render({{Action::Idle,2+age,age},Scene::KittyEntry});
         for(double t:{.42,1.23,1.80,2.90,3.51,4.18,4.25,5.02}) {
-            render({{Action::Idle,2+t,t},Scene::KittyEntry});
+            double age=t+welcome::lead;
+            render({{Action::Idle,2+age,age},Scene::KittyEntry});
             if(t==1.80)assert(count(126,380,199,465,white)>n*n/410);
             if(t==2.90)assert(count(310,366,390,448,white)>n*n/440);
             if(t==4.18)assert(count(90,360,172,450,white)>n*n/440);
@@ -1036,13 +1138,18 @@ void kittyChecks(Painter& artist) {
             // The lower cheek continues past the curl and rolls under the
             // chin. The raised sleeve must not bridge the space below it.
             render({{Action::Idle,2.06,1.56},Scene::Toolbox});
-            int chin=0, fringe=0;
-            for(int y=180;y<=183;++y)for(int x=359;x<=366;++x)
-                chin+=int((px[y*n+x]>>24)!=0);
-            for(int y=123;y<=131;++y)for(int x=387;x<=391;++x)
-                fringe+=int((px[y*n+x]>>24)!=0);
-            assert(chin>=24 && fringe>=25);
-            assert(!px[187*n+353]);
+            auto edge=[&](int y){
+                int x=400;
+                while(x>350 && !px[y*n+x])--x;
+                return x;
+            };
+            // The 53 s side view has a continuous bridge, a small
+            // projecting tip and an inset upper lip.
+            assert(edge(126)<edge(132) && edge(132)<edge(136));
+            assert(edge(139)-edge(148)>=7 && edge(139)-edge(148)<=12);
+            assert(edge(142)>edge(145) && edge(145)>edge(148));
+            assert(px[171*n+363] && !px[179*n+363]);
+            assert(edge(165)<edge(156) && edge(170)<edge(165));
         }
         Frame tail{{Action::Idle,6,duration(Scene::KittyEntry)},Scene::KittyEntry};
         render(tail);auto end=px;
@@ -1063,10 +1170,10 @@ void kittyChecks(Painter& artist) {
         ms.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-before).count());
         neckContinuity(px.data(),n,welcome::pose(f,float(f.pose.age)));
         for(int x=0;x<n;++x)assert(!(px[x]|px[n*(n-1)+x]|px[x*n]|px[x*n+n-1]));
-        assert(ms.size()<360);
+        assert(ms.size()<600);
         role.tick(1./60,area,n,0,0);
     }
-    assert(role.scene==Scene::Idle && ms.size()==326 && role.pet.x==-550 && role.pet.y==430);
+    assert(role.scene==Scene::Idle && ms.size()==566 && role.pet.x==-550 && role.pet.y==430);
     role.play(Scene::KittyEntry);
     role.tick(.1,area,n,0,0);
     role.play(Scene::KittyEntry);
@@ -1074,8 +1181,8 @@ void kittyChecks(Painter& artist) {
     role.play(Scene::Carry);
     assert(role.scene==Scene::Carry && role.pet.pose.action==Action::Carry);
     for(auto option:choices)assert(option.scene!=Scene::KittyEntry);
-    assert(welcome::path(1.22f).y<welcome::path(.5f).y-75);
-    assert(welcome::path(2.28f).z>90 && welcome::path(3.51f).z<-90);
+    assert(welcome::path(welcome::lead+1.22f).y<welcome::path(welcome::lead+.5f).y-75);
+    assert(welcome::path(welcome::lead+2.28f).z>90 && welcome::path(welcome::lead+3.51f).z<-90);
     std::sort(ms.begin(),ms.end());
     std::printf("PASS: Kitty intro, orbit, idle handoff, replay and interruption. 168 px median %.3f ms p95 %.3f ms\n",
                 ms[ms.size()/2],ms[ms.size()*95/100]);
@@ -1852,7 +1959,9 @@ int main(int argc,char** argv) {
         deskContact();
         Painter artist(L"resources/garden/emma.png");
         assert(artist.ready());
-        if(argc==2 && std::strcmp(argv[1],"nymph")==0){
+        if(argc==2 && std::strcmp(argv[1],"kitty")==0){
+            kittyChecks(artist);
+        }else if(argc==2 && std::strcmp(argv[1],"nymph")==0){
             nymphPerformance(artist);
         }else if(argc==2 && std::strcmp(argv[1],"tulip")==0){
             tulipChecks(artist);

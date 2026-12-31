@@ -54,6 +54,10 @@ int main(){
         };
         if(!render(L"build/gardener-interaction-pages.png",1,3,16,20,{Main,Closet,Daily,Study,Settings,Add}) ||
            !render(L"build/gardener-interaction.png",2,1,0,0,{Main}))return 2;
+        info.skin=costumeIndex(int(Costume::Nymph));
+        if(!render(L"build/gardener-wardrobe.png",1.5f,1,0,0,{Closet}) ||
+           !render(L"build/gardener-wardrobe-125.png",1.25f,1,0,0,{Closet}) ||
+           !render(L"build/gardener-wardrobe-200.png",2.f,1,0,0,{Closet}))return 2;
         info.skin=costumeIndex(int(Costume::Tulip));
         info.entry=info.scene=Scene::TulipEntry;
         for(auto page:{Closet,Add}){
@@ -62,6 +66,9 @@ int main(){
                 assert(costumeIndex(int(costumes[i]))==i);
                 const auto& tile=view.items.at(i);
                 assert(tile.kind==Kind::Portrait && tile.art==i && tile.id==(page==Add?AddClassic:Classic)+i);
+                auto selected=info;selected.skin=i;
+                assert(tile.label==roleNames[i] && tile.label.find(L"园丁")==std::wstring::npos);
+                assert(layout(Main,selected,state).heading==tile.label);
                 assert(tile.chosen==(page==Closet && i==info.skin));
                 assert(tile.w==76 && tile.h==76);
             }
@@ -83,6 +90,9 @@ int main(){
         info.focusMinutes=60;assert(layout(Main,info,state).focusTime==L"1 小时 0 分");
         info.focusMinutes=95;
         if(!render(L"build/gardener-focus-total.png",1.5f,1,0,0,{Main}))return 2;
+        info.entry=info.scene=Scene::IdolEntry;
+        if(!render(L"build/gardener-idol-menu.png",1,3,16,20,{Main,Daily,Special}))return 2;
+        info.entry=info.scene=Scene::Idle;
         info.skin=costumeIndex(int(Costume::Chuqing));info.count=1;info.days=1;info.unread=false;
         state.level=L"1";state.xp=26;state.satiety=84;
         info.focusMinutes=25;

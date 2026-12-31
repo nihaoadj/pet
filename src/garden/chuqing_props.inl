@@ -10,6 +10,7 @@ void Model::chuqingProps(const Rig& r) {
     if(size>.005f){
         part(PixelArt::Box);
         P center=lerp(qingPalm[0],lerp(qingPalm[1]-P{9,1,1},(qingPalm[1]+qingPalm[0])*.5f,hands),1-r.amount);
+        center=lerp(center,qingPalm[0],freePalm);
         float roll=-4+2*std::sin(stageTime*2.3f)+r.gait.weight*12*r.gait.swing;
         Rotation sway(roll),angle(-63*r.gait.weight);
         auto bag=[&](P p){return center+sway.roll(angle.yaw(p))*size;};

@@ -1,8 +1,10 @@
 # 蛋小黑桌宠
 
-[Gardener](docs/gardener.md) 是同一套 Windows 框架下的像素风园丁桌宠。[下载 Gardener.exe](https://github.com/nihaoadj/pet/releases/latest/download/Gardener.exe) 后可直接运行。右键园丁打开[互动面板](docs/gardener-interaction-pages.png)，选择「换装」切换皮肤。选择[异想Hello Kitty](docs/gardener-kitty.mp4)会播放园丁给小伙伴上发条的专属出场。换上[宁芙奖](docs/gardener.md#宁芙奖)后，在「动作 → 专属」可点播[踏花迎夏](docs/gardener-nymph-entry.mp4)、[花藤秋千](docs/gardener-nymph-swing.mp4)和[花灵守护](docs/gardener-nymph-ward.mp4)。另可预览[偶像系列](docs/gardener-idol.mp4)和[经典园丁](docs/gardener-pixel.mp4)。Gardener 与蛋小黑独立运行，设置分开保存。
+[Gardener](docs/gardener.md) 是同一套 Windows 框架下的像素风园丁桌宠。[下载 Gardener.exe](https://github.com/nihaoadj/pet/releases/latest/download/Gardener.exe) 后可直接运行。右键园丁打开[互动面板](docs/gardener-interaction-pages.png)，选择[「换装」](docs/gardener-wardrobe.png)切换皮肤。选择[异想Hello Kitty](docs/gardener-kitty.mp4)会播放园丁给小伙伴上发条的专属出场。换上[长夏永不凋落](docs/gardener.md#宁芙奖)后，在「动作 → 专属」可点播[踏花迎夏](docs/gardener-nymph-entry.mp4)、[花藤秋千](docs/gardener-nymph-swing.mp4)和[花灵守护](docs/gardener-nymph-ward.mp4)。另可预览[PerVade.Emma](docs/gardener-idol.mp4) 和[艾玛·伍兹](docs/gardener-pixel.mp4)。Gardener 与蛋小黑独立运行，设置分开保存。
 
 右键园丁，选择底栏「＋角色」即可让多位园丁同时出现在桌面上。选择[郁金香之梦](docs/gardener.md#郁金香之梦)可观看[采露献花](docs/gardener-tulip-entry.mp4)、[摘花动作对照](docs/gardener-tulip-pick.mp4)和[双翼近景](docs/gardener-tulip-wings.mp4)。选择「初晴」可观看[伞下飞花](docs/gardener-chuqing-entry.mp4)，在「动作 → 专属」还能点播[扶帽回眸](docs/gardener-chuqing-breeze.mp4)和[追风拾帽](docs/gardener-chuqing-chase.mp4)。选择「维丽斯」可观看[蓝花之舞](docs/gardener-wilis.mp4)。单个 EXE 支持最多 8 位角色。
+
+[点击互动](docs/gardener.md#点击与牵手)支持头部、脸颊、手、衣服、鞋和道具。轻点身体中间，她会随机做一个日常或个性动作。按住约半秒后可以大幅度摸头或牵手，园丁会留在原地。要移动她，松开后重新按下直接拖。轻点手，等她举起手掌再点一下就能击掌。[观看动作演示](docs/gardener-touch.mp4)
 
 右键「专注」可以选择时长。多位园丁共用一个[头顶倒计时](docs/gardener-study-clock.png)，鼠标移到数字上即可展开操作。单击某位园丁可以更换她的学习方式。[专注操作说明](docs/gardener.md#陪伴与专注) · [六种动作预览](docs/gardener-study.mp4) · [画架彩蛋](docs/gardener-easel.mp4)
 

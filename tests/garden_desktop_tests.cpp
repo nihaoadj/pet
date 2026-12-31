@@ -15,12 +15,19 @@
 #include "../src/desktop.h"
 #include "garden_profile_cleanup.h"
 namespace {
-std::atomic<UINT> selection{};
+std::atomic<UINT> selection{},firstChoice{},checkedChoice{};
 std::atomic<bool> held{};
 std::atomic<long> mouseX{},mouseY{};
 POINT testPosition(){return {mouseX.load(),mouseY.load()};}
 BOOL testPopup(HMENU menu,UINT,int,int,int,HWND,LPCRECT){
     UINT id=selection.exchange(0);
+    if(UINT base=firstChoice.exchange(0)){
+        checkedChoice=0;
+        for(UINT command=base;command<base+25;++command){
+            UINT flags=GetMenuState(menu,command,MF_BYCOMMAND);
+            if(flags!=UINT(-1) && (flags&MF_CHECKED))checkedChoice=command;
+        }
+    }
     assert(id && !(GetMenuState(menu,id,MF_BYCOMMAND)&MF_GRAYED));
     return int(id);
 }
@@ -379,13 +386,114 @@ int main(int argc,char** argv){
                 assert(DeleteFileW((root+L"\\sample.dat").c_str()));
                 puts("PASS: secondary window export, shared import and undo from primary window");
             }
+            if(mode=="touch"){
+                assert(count==2);
+                auto state=[&](){return dispatch.ports[0].view->state;};
+                auto startPress=[&](int who,float x,float y,UINT message=WM_LBUTTONDOWN){
+                    RECT box{};assert(GetWindowRect(windows[who],&box));
+                    mouseX=box.left+int((box.right-box.left)*x);
+                    mouseY=box.top+int((box.bottom-box.top)*y);
+                    held=true;SendMessageW(windows[who],message,MK_LBUTTON,0);
+                };
+                auto releasePress=[&](int who,UINT message=WM_LBUTTONUP){
+                    SendMessageW(windows[who],message,0,0);held=false;drive(130);
+                };
+                auto position=[&](int who){
+                    RECT box{};assert(GetWindowRect(windows[who],&box));return box.left;
+                };
+                auto bubble=[&](int who){
+                    HWND w=nullptr;
+                    while((w=FindWindowExW(nullptr,w,L"STATIC",L"Gardener.Speech"))!=nullptr)
+                        if(GetWindow(w,GW_OWNER)==windows[who] && IsWindowVisible(w))return true;
+                    return false;
+                };
+                // Read the actual selected menu item on the window thread.
+                // Returning to Idle after each probe keeps the next hit stable.
+                auto checkedScene=[&](){
+                    firstChoice=Move;
+                    choose(windows[0],Move+23);
+                    UINT cmd=checkedChoice.load();
+                    assert(cmd>=Move && cmd<Move+std::size(choices));
+                    drive(100);
+                    return choices[cmd-Move].scene;
+                };
+                const int beforeTap=position(0);
+                startPress(0,.50f,.50f);releasePress(0);
+                drive(GetDoubleClickTime()+100);
+                assert(position(0)==beforeTap);
+                auto chosen=checkedScene();
+                assert(chosen!=Scene::Still && chosen!=Scene::Idle && !state()->totalTouches);
+                assert(chosen!=Scene::Run && chosen!=Scene::Walk);
+                startPress(0,.50f,.50f);releasePress(0);
+                startPress(0,.50f,.50f,WM_LBUTTONDBLCLK);releasePress(0);
+                assert(checkedScene()==Scene::Jump);
+                drive(GetDoubleClickTime()+100);
+                assert(checkedScene()==Scene::Idle && !state()->totalTouches && position(0)==beforeTap);
+                puts("PASS: center tap plays a menu action, double-click cancels the pending draw, no reward");
+                // The first hand tap opens an invitation. Its prompt expires
+                // with the hand. A successful answer gives a longer reply.
+                startPress(0,.622f,.553f);releasePress(0);
+                drive(GetDoubleClickTime()+120);assert(bubble(0) && !bubble(1));
+                startPress(0,.656f,.302f);releasePress(0);drive(2200);
+                assert(bubble(0) && !bubble(1) && !state()->totalTouches);
+                startPress(0,.50f,.14f);drive(700);releasePress(0,WM_CANCELMODE);
+                assert(!state()->totalTouches);
+                auto sweep=[&](int who){
+                    RECT oldRect{};assert(GetWindowRect(windows[who],&oldRect));
+                    const int x=mouseX,y=mouseY;
+                    for(int m:{5,42,220,-400,690,-125}){
+                        mouseX=x+m;mouseY=y-m/2;
+                        SendMessageW(windows[who],WM_MOUSEMOVE,MK_LBUTTON,0);drive(85);
+                        RECT box{};assert(GetWindowRect(windows[who],&box));
+                        assert(EqualRect(&box,&oldRect));
+                    }
+                };
+                startPress(0,.50f,.14f);drive(650);sweep(0);
+                releasePress(0,WM_CANCELMODE);drive(500);assert(!state()->totalTouches);
+                auto fastDrag=[&](int who){
+                    const int before=position(who);
+                    startPress(who,.50f,.14f);mouseX+=24;
+                    SendMessageW(windows[who],WM_MOUSEMOVE,MK_LBUTTON,0);drive(170);
+                    assert(position(who)==before+24);
+                    releasePress(who);drive(850);
+                };
+                fastDrag(0);assert(!state()->totalTouches);
+                for(int i=0;i<4;++i){
+                    int who=i%2;
+                    const int left=position(who);
+                    startPress(who,i==2?.622f:.5f,i==2?.55f:i==1?.24f:.14f);
+                    mouseX+=4;drive(640);sweep(who);
+                    releasePress(who);drive(450);assert(position(who)==left);
+                    assert(state()->totalTouches==unsigned(i+1));
+                    assert(state()->days.front().entries.front().detail==i%3);
+                }
+                assert(state()->xp==10);
+                fastDrag(1);assert(state()->totalTouches==4 && state()->xp==10);
+                puts("PASS: high five, long-press lock across both axes, cancel, immediate drag after release, two pets sharing 6/3/1");
+                choose(windows[0],Feed);
+                HWND panel=FindWindowW(L"EmmaWoods.Pixel.FoodTray.v1",nullptr);
+                assert(panel && IsWindowVisible(panel));
+                auto cell=feeding::tileCenter(int(Food::Strawberry));
+                click(panel,cell.x,cell.y);drive(850);
+                assert(!dispatch.ports[0].view->people[0].ready);
+                startPress(0,.5f,.14f);drive(770);releasePress(0);
+                startPress(0,.5f,.50f);releasePress(0);
+                drive(4800);assert(state()->totalMeals==1 && state()->totalTouches==4);
+                tapInteraction(openInteraction(windows[1]),185,191);drive(1250);
+                auto book=FindWindowW(L"EmmaWoods.Pixel.Journal",nullptr);
+                assert(book && IsWindowVisible(book));
+                startPress(1,.5f,.49f);releasePress(1);drive(200);
+                assert(IsWindowVisible(book) && state()->totalTouches==4);
+                SendMessageW(book,WM_RBUTTONUP,0,0);drive(1250);
+                puts("PASS: tapping or holding during the meal leaves it on schedule and tapping while reading keeps the diary open");
+            }
             if(mode=="retired"){
                 for(int i=0;i<count;++i){
                     const auto& p=dispatch.ports[i].view->people[i];
                     assert(p.costume==int(i?Costume::Classic:Costume::Idol));
                     wchar_t label[96]{};
                     GetWindowTextW(windows[i],label,96);
-                    assert(wcsstr(label,i?L"经典园丁":L"偶像园丁"));
+                    assert(wcsstr(label,i?L"艾玛·伍兹":L"PerVade.Emma"));
                 }
                 choose(windows[0],Chuqing);
                 drive(350);
@@ -573,20 +681,35 @@ int main(int argc,char** argv){
                         if(GetWindow(panel,GW_OWNER)==windows[i] && IsWindowVisible(panel))break;
                     }
                     assert(panel);
-                    if(shareMeal){
-                        if(count>1)click(panel,255,20);
-                        const auto cell=feeding::tileCenter(int(shared));
-                        click(panel,cell.x,cell.y);
-                        if(count>1)click(panel,180,250);
-                    }else click(panel,135,68);
+                    if(shareMeal && count>1)click(panel,255,20);
+                    const auto cell=feeding::tileCenter(int(shareMeal?shared:Food::Strawberry));
+                    click(panel,cell.x,cell.y);
+                    if(shareMeal && count>1)click(panel,180,250);
                     drive(65);
                 }
                 span=shareMeal?int(feeding::duration(shared,count)*1000)+700:6700;
             }
 #endif
+            const bool holdingHand=mode=="hold-rate",stroking=mode=="stroke-rate";
+            int finger=0,travel=0;
+            if(holdingHand || stroking){
+                assert(count==1);
+                RECT box{};assert(GetWindowRect(windows[0],&box));
+                int width=box.right-box.left;
+                finger=box.left+int(width*(holdingHand?.622f:.50f));
+                travel=int(.127f*width);
+                mouseX=finger;mouseY=box.top+int(width*(holdingHand?.55f:.14f));
+                held=true;SendMessageW(windows[0],WM_LBUTTONDOWN,MK_LBUTTON,0);
+                drive(900);
+            }
             saves=0;captureFrames=true;
             const double start=cpu(),wall=secondsNow();
-            drive(span);
+            if(holdingHand || stroking){
+                while(secondsNow()-wall<span*.001){
+                    mouseX=finger+int(std::round(travel*std::sin((secondsNow()-wall)*4.7)));
+                    drive(12);
+                }
+            }else drive(span);
             captureFrames=false;
             PROCESS_MEMORY_COUNTERS_EX info{};info.cb=sizeof(info);
             assert(GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&info),sizeof(info)));
@@ -595,6 +718,12 @@ int main(int argc,char** argv){
                    count,r.right-r.left,mode.c_str(),info.PrivateUsage/1048576.,(cpu()-start)/(secondsNow()-wall),
                    threadCount(),saves.load());
 #ifndef BASELINE
+            if(holdingHand || stroking){
+                assert(!dispatch.ports[0].view->state->totalTouches && !saves);
+                SendMessageW(windows[0],WM_LBUTTONUP,0,0);held=false;drive(220);
+                const auto& log=*dispatch.ports[0].view->state;
+                assert(log.totalTouches==1 && log.days.front().entries.front().detail==(holdingHand?2:0));
+            }
             const auto& state=*dispatch.ports[0].view->state;
             if(shareMeal || mode=="berries")
                 fprintf(stderr,"satiety=%d, meals=%llu, xp=%d\n",state.satiety,state.totalMeals,state.xp);
@@ -648,12 +777,12 @@ int main(int argc,char** argv){
             tapInteraction(card,196,103); // nymph
             wchar_t label[96]{};
             GetWindowTextW(windows[0],label,96);
-            assert(!IsWindowVisible(card) && wcsstr(label,L"宁芙奖"));
+            assert(!IsWindowVisible(card) && wcsstr(label,L"长夏永不凋落"));
             card=openInteraction(windows[0]);
             tapInteraction(card,178,232);
             tapInteraction(card,45,103); // classic
             GetWindowTextW(windows[0],label,96);
-            assert(wcsstr(label,L"经典园丁"));
+            assert(wcsstr(label,L"艾玛·伍兹"));
             card=openInteraction(windows[0]);
             SendMessageW(card,WM_ACTIVATE,WA_INACTIVE,0);
             assert(!IsWindowVisible(card));
@@ -682,7 +811,8 @@ int main(int argc,char** argv){
             assert(!IsWindowVisible(card));
             auto panel=FindWindowW(L"EmmaWoods.Pixel.FoodTray.v1",nullptr);
             assert(panel && IsWindowVisible(panel));
-            click(panel,255,20);click(panel,133,68);click(panel,180,250);drive(650);
+            const auto berry=feeding::tileCenter(int(Food::Strawberry));
+            click(panel,255,20);click(panel,berry.x,berry.y);click(panel,180,250);drive(650);
             assert(!IsWindowVisible(panel));
             choose(windows[0],Hide);drive(3600);
             assert(inspect()->satiety==62 && !inspect()->totalMeals);

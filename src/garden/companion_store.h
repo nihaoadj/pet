@@ -184,6 +184,33 @@ public:
         return writable && write(file,temp,encode(s));
     }
 private:
+    // A packaged launcher may redirect LocalAppData to a different drive.
+    // Keep the normal rename atomic. For ERROR_NOT_SAME_DEVICE only, retry
+    // beside the flushed staging file in its actual directory. Never copy
+    // over a live save, or fall back after a sharing/permission error.
+    static bool commit(const std::wstring& staging,const std::wstring& path,DWORD flags){
+        if(MoveFileExW(staging.c_str(),path.c_str(),flags))return true;
+        if(GetLastError()!=ERROR_NOT_SAME_DEVICE)return false;
+        const auto slash=path.find_last_of(L"\\/");
+        if(slash==std::wstring::npos || slash!=staging.find_last_of(L"\\/") ||
+           staging.compare(0,slash+1,path,0,slash+1)!=0)return false;
+        HANDLE h=CreateFileW(staging.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ,nullptr,
+                             OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        if(h==INVALID_HANDLE_VALUE)return false;
+        std::wstring resolved(512,L'\0');
+        auto count=GetFinalPathNameByHandleW(h,resolved.data(),DWORD(resolved.size()),0);
+        if(count>=resolved.size() && count<32768){
+            resolved.resize(count+1);
+            count=GetFinalPathNameByHandleW(h,resolved.data(),DWORD(resolved.size()),0);
+        }
+        CloseHandle(h);
+        if(!count || count>=resolved.size())return false;
+        resolved.resize(count);
+        const auto pos=resolved.find_last_of(L"\\");
+        if(pos==std::wstring::npos || resolved.compare(pos+1,std::wstring::npos,staging,slash+1)!=0)return false;
+        const auto destination=resolved.substr(0,pos+1)+path.substr(slash+1);
+        return MoveFileExW(resolved.c_str(),destination.c_str(),flags)!=FALSE;
+    }
     static bool write(const std::wstring& path,const std::wstring& staging,const std::string& bytes,bool replace=true){
         if(bytes.size()>limit)return false;
         HANDLE h=CreateFileW(staging.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -191,7 +218,7 @@ private:
         DWORD n=0;
         bool ok=WriteFile(h,bytes.data(),DWORD(bytes.size()),&n,nullptr)&&n==bytes.size()&&FlushFileBuffers(h);
         CloseHandle(h);
-        if(ok&&MoveFileExW(staging.c_str(),path.c_str(),(replace?MOVEFILE_REPLACE_EXISTING:0)|MOVEFILE_WRITE_THROUGH))return true;
+        if(ok && commit(staging,path,(replace?MOVEFILE_REPLACE_EXISTING:0)|MOVEFILE_WRITE_THROUGH))return true;
         DeleteFileW(staging.c_str());
         return false;
     }

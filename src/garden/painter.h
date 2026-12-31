@@ -22,6 +22,7 @@ public:
     bool custom() const;
     // Last rendered square, normalized coordinates. Head, cheek, hand, gift or -1.
     int contact(float x,float y) const;
+    touch::Hit target(float x,float y) const;
     // Stable height above the hair, following the seat, not breathing or head tilt.
     float studyTop() const;
     void pixelStyle(bool enabled);

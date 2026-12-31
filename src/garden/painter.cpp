@@ -327,6 +327,40 @@ int Painter::contact(float x,float y) const {
     return custom()?-1:art->model.contact(x,y);
 }
 
+touch::Hit Painter::target(float x,float y) const {
+    if(custom() || !art->pixel || !(x>=0 && y>=0 && x<1 && y<1))return {};
+    const auto& style=*art->pixel;
+    const int n=style.resolution();
+    if(n<1 || style.samples.size()<size_t(n)*n)return {};
+    const auto& m=art->model;
+    V p{x*canvas-85,y*canvas};
+    auto hit=[&](touch::Part zone,int side){return touch::Hit{zone,side,p.x-399,p.y-453};};
+    const auto material=style.samples[std::min(n-1,int(y*n))*n+std::min(n-1,int(x*n))];
+    const int legacy=m.contact(x,y);
+    if(legacy==touch::Gift)return hit(touch::Gift,1);
+    const float left=(p-m.grip[0]).length(),right=(p-m.grip[1]).length();
+    const int hand=left<right?-1:1;
+    const float distance=std::min(left,right);
+    const int side=p.x<m.faceCenter.x?-1:1;
+    const int bodySide=p.x<399?-1:1;
+    // Use the frontmost material at the click. Some costumes share a
+    // material for a glove, a ribbon and the skirt, so also check the joint.
+    if(material==PixelArt::Box || material==PixelArt::Tools || material==PixelArt::Bottle)
+        return hit(touch::Prop,hand);
+    if(material==PixelArt::Boot || p.y>786)return hit(touch::Shoe,bodySide);
+    if(distance<36 || (distance<56 && (material==PixelArt::Glove ||
+        material==PixelArt::Grip || material==PixelArt::Skin || material==PixelArt::Porcelain ||
+        material==PixelArt::None)))return hit(touch::Hand,hand);
+    if(material==PixelArt::Hat || material==PixelArt::Band ||
+       (material==PixelArt::Hair && p.y<m.faceCenter.y+100))return hit(touch::Head,side);
+    if(material==PixelArt::Face || material==PixelArt::Jaw || legacy==touch::Cheek)
+        return hit(p.y>=m.faceCenter.y-12?touch::Cheek:touch::Head,side);
+    if(legacy==touch::Head || p.y<m.faceCenter.y-16)return hit(touch::Head,side);
+    if(left<166 && p.x<m.grip[0].x+58 && p.y>m.grip[0].y+19 &&
+       material!=PixelArt::Apron && material!=PixelArt::Jeans)return hit(touch::Prop,-1);
+    return hit(touch::Coat,bodySide);
+}
+
 void Painter::draw(Graphics& g,const Frame& f,unsigned* dib) {
     if(!art->pixel || custom()) {
         scene(g,f,dib);

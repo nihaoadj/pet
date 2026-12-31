@@ -13,13 +13,27 @@ struct Cell {
         return px>=x && py>=y && px<x+w && py<y+h;
     }
 };
-constexpr Cell tileRect(int i) {return {14+82*(i%4),46+88*(i/4),78,84};}
+// Food IDs are saved in the diary. Rank tiles at compile time, keeping ties in ID order.
+inline constexpr auto foodSlots=[]{
+    std::array<int,std::size(treats)> slots{};
+    for(int i=0;i<int(Food::Count);++i)
+        for(int j=0;j<int(Food::Count);++j)
+            if(treats[j].seconds<treats[i].seconds ||
+               (treats[j].seconds==treats[i].seconds && j<i))++slots[i];
+    return slots;
+}();
+constexpr Cell tileRect(int id) {
+    int slot=foodSlots[id];
+    return {14+82*(slot%4),46+88*(slot/4),78,84};
+}
 constexpr POINT tileCenter(int i) {return {tileRect(i).x+39,tileRect(i).y+22};}
 constexpr Cell optionRect(int i) {return {14+110*(i/5),106+25*(i%5),104,23};}
 constexpr Cell personRect(int i) {return {14+164*(i%2),108+31*(i/2),160,28};}
 constexpr Cell savedRect(int row) {return {14,49+36*row,324,33};}
 constexpr Cell dismiss{314,6,30,31},back{9,6,49,31},share{220,8,86,27};
-constexpr Cell editCake{185,195,64,21},shuffle{177,53,73,29},star{256,53,82,29};
+constexpr Cell cakeTile=tileRect(int(Food::Cake));
+constexpr Cell editCake{cakeTile.x+4,cakeTile.y+60,cakeTile.w-8,21};
+constexpr Cell shuffle{177,53,73,29},star{256,53,82,29};
 constexpr Cell serveCake{14,238,190,29},splitCake{210,238,128,29};
 constexpr Cell prevPage{14,237,95,30},nextPage{243,237,95,30},confirm{14,238,324,29};
 enum Control {
@@ -179,10 +193,11 @@ class TrayPainter {
             box(cell,active?pale:light,active?fern:edge,9);
             icon(g,Food(i),float(center.x),float(center.y),40,v.recipe);
             text({cell.x,cell.y+39,cell.w,23},treats[i].name,pine);
+            auto time=std::to_wstring(treats[i].seconds)+L" 秒";
             if(Food(i)==Food::Cake){
                 box(editCake,hot==editButton?honey:pine,pine,5);
-                text(editCake,L"DIY",hot==editButton?pine:cream,false,-1);
-            } else text({cell.x,cell.y+59,cell.w,22},std::to_wstring(treats[i].seconds)+L" 秒",muted,false,-1);
+                text(editCake,time+L" · DIY",hot==editButton?pine:cream,false,-1);
+            } else text({cell.x,cell.y+59,cell.w,22},time,muted,false,-1);
             if(v.liked(Food(i),v.recipe))text({cell.x+58,cell.y+3,18,18},L"♥",0xffca554d);
         }
         int i=hot==editButton?int(Food::Cake):hot;

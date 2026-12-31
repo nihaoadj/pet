@@ -29,9 +29,13 @@
     } plate;
     int offerSerial=0;
     companion::Encounter act;
-    int actStage=0,contact=-1;
-    bool preview=false,quiet=false,wasReader=false,giftHover=false;
-    double heldAt=0,stageAge=0,afterFocus=0,giftClick=0,affectUntil=0;
+    int actStage=0;
+    touch::Hit pressedPart{};
+    touch::Gesture reaction{};
+    touch::Sequence touches{};
+    touch::Voice replies{};
+    bool touchLocked=false,quiet=false,wasReader=false,giftHover=false;
+    double heldAt=0,centerDue=0,stageAge=0,afterFocus=0,giftClick=0,affectUntil=0;
     int affection=-1;
     Status external=Status::Idle;
     double externalUntil=0;
@@ -54,7 +58,7 @@
                    garden.scene!=Scene::Offer && garden.scene!=Scene::Jump && garden.scene!=Scene::Land;
         p.ready=p.readable && !down && !modal && !plate.id && !pending.number && !act.id && !reading()
              && garden.scene==Scene::Idle && !p.working;
-        p.free=p.ready && !quiet && !journal.visible() && !speech.active() && !news.visible();
+        p.free=p.ready && !reaction.active() && !quiet && !journal.visible() && !speech.active() && !news.visible();
         if(p.ready){
             p.x=int(pet.x)+size/2;p.y=pet.y+size/2;p.size=size;
             p.monitor=reported.size && reported.x==p.x && reported.y==p.y?reported.monitor:
@@ -67,6 +71,7 @@
     }
     void initCompany(){
         snacks.slot=slot;
+        touches.seed=GetTickCount()^(0x9e3779b9u*unsigned(slot+1));
         snacks.bookmark=[this](int recipe,bool favorite){
             port->send({Request::Bookmark,0,int(favorite),recipe});
         };
@@ -173,6 +178,7 @@
         }
     }
     void interrupt(){
+        clearTouch();
         if(journal.visible()){journal.close();finishDiary(true);}
         if(concluding){concluding=false;garden.focused=false;afterDiary=Scene::Idle;}
         stopAct();
@@ -396,41 +402,107 @@
         if(repaint)refresh();
     }
 
-    int hitPart(POINT pt) const {
+    touch::Hit hitPart(POINT pt) const {
         RECT bounds{};
-        if(!onDesk() || !GetWindowRect(hwnd,&bounds))return -1;
-        return surface.artist.contact(float(pt.x-bounds.left)/size,float(pt.y-bounds.top)/size);
+        if(!onDesk() || !GetWindowRect(hwnd,&bounds))return {};
+        return surface.artist.target(float(pt.x-bounds.left)/size,float(pt.y-bounds.top)/size);
+    }
+    void clearTouch(){
+        // Cancelling a pose must not turn its captured press into a drag.
+        centerDue=0;reaction={};pressedPart={};replies.cancel();
+    }
+    bool touchBlocked() const {
+        return plate.id || pending.number || garden.student.diary || journal.visible() || concluding ||
+               garden.frame().feedingNow() || garden.scene==Scene::Jump || garden.scene==Scene::Land;
     }
     void armTouch(){
-        heldAt=secondsNow();preview=false;
-        contact=hitPart(press);
-        if(contact==3 && (!act.gift() || actStage!=3))contact=-1;
-        if(contact!=3 && act.id)stopAct();
-        if(garden.scene==Scene::Still || garden.asleep() || garden.flying())contact=-1;
+        if(centerDue)clearTouch();
+        heldAt=secondsNow();touchLocked=false;replies.cancel();
+        if(reaction.action==touch::Invite && replies.promptVisible(heldAt))speech.hide();
+        pressedPart=hitPart(press);
+        if(pressedPart.part==touch::Gift && (!act.gift() || actStage!=3))pressedPart={};
+        if(pressedPart.part!=touch::Gift && act.id)stopAct();
+        if(garden.occupied() && pressedPart.part!=touch::Gift)pressedPart={};
+        if(twice || !pressedPart.interactive() || reading() || touchBlocked())return;
+        if(garden.scene!=Scene::Idle)garden.play(Scene::Idle);
+        reaction.begin(pressedPart,heldAt);
     }
     void previewTouch(){
-        if(!down || dragged || preview || twice || contact<0 || contact>2 || secondsNow()-heldAt<.5)return;
-        interrupt();preview=true;
-        if(reading()){catchStudent();return;}
-        garden.play(contact==0?Scene::Nod:contact==1?Scene::Shy:Scene::Beckon);
+        if(!down || dragged || touchLocked || twice || !pressedPart.canHold())return;
+        const double now=secondsNow();
+        if(now-heldAt<touch::threshold)return;
+        if(reading()){touchLocked=true;catchStudent();return;}
+        if(garden.scene!=Scene::Idle || touchBlocked())return;
+        touchLocked=true;reaction.hold(pressedPart,now);
     }
     bool finishTouch(bool cancel){
         if(dragged)return false;
-        if(contact==3 && act.gift()){
-            if(cancel || hitPart(cursor())!=3){stopAct();return true;}
-            reply(Feedback::Taken);act={};giftClick=secondsNow();
+        const double now=secondsNow();
+        if(pressedPart.part==touch::Gift && act.gift()){
+            if(cancel || hitPart(cursor()).part!=touch::Gift){stopAct();return true;}
+            reply(Feedback::Taken);act={};giftClick=now;
             garden.play(Scene::Accept);speech.say(hwnd,L"这一口，给你。");
             return true;
         }
-        if(twice && secondsNow()-giftClick<GetDoubleClickTime()*.001)return true;
-        if(!preview)return false;
-        preview=false;
-        if(cancel){if(!reading())garden.play(Scene::Idle);return true;}
-        affection=contact;affectUntil=secondsNow()+10;
-        port->send({Request::Touch,0,contact});
-        const wchar_t* lines[]{L"好舒服，再摸一下嘛。",L"有点痒呀。",L"嗯，牵住你啦。"};
-        speech.say(hwnd,lines[contact]);
+        if(twice && now-giftClick<GetDoubleClickTime()*.001)return true;
+        const bool wasHeld=touchLocked;
+        touchLocked=false;
+        if(wasHeld && !pressedPart.canHold())return true;
+        if(cancel){reaction.end(now);replies.cancel();return true;}
+        if(reading())return wasHeld; // short press still opens the lesson selector
+        if(touchBlocked()){clearTouch();return true;}
+        if(twice || !pressedPart.interactive())return false;
+        if(garden.scene!=Scene::Idle || !reaction.active())return true;
+        if(pressedPart.center() && now-heldAt<touch::threshold){
+            // Keep the press feedback until the double-click window closes.
+            // A second press or drag cancels the pending performance.
+            centerDue=heldAt+GetDoubleClickTime()*.001;
+            return true;
+        }
+        if(wasHeld && reaction.continuous()){
+            const auto action=reaction.action;
+            reaction.end(now);
+            // Only a completed hold reaches the shared daily allowance.
+            affection=pressedPart.part;affectUntil=now+10;
+            if(port)port->send({Request::Touch,0,affection});
+            replies.queue(touches,action,pressedPart.part,now,0);
+        }else{
+            const bool clap=reaction.offered;
+            const auto action=clap?touch::Clap:touches.tap(pressedPart.part);
+            reaction.change(action,pressedPart,now,clap?.09f:.17f);
+            // Start motion immediately. A second click can still cancel the line.
+            replies.queue(touches,action,pressedPart.part,now,clap?0:GetDoubleClickTime()*.001);
+        }
         return true;
+    }
+    void tickTouch(double dt,POINT pt){
+        if(!reaction.active() && !replies.pending && !down)return;
+        const double now=secondsNow();
+        if(reaction.active() && (garden.scene!=Scene::Idle || !onDesk() || reading() || touchBlocked()))
+            clearTouch();
+        if(centerDue && now>=centerDue){
+            clearTouch();
+            if(!down && !modal && !quick.visible() && !quiet && !act.id && !news.visible())
+                garden.perform(garden.centerAction(touches.next()),area,size);
+            return;
+        }
+        reaction.tick(now);
+        previewTouch();
+        if(reaction.continuous()){
+            const float scale=float(canvas)/size;
+            reaction.follow((pt.x-press.x)*scale,(pt.y-press.y)*scale,float(dt));
+        }
+        if(!down && replies.pending && now>=replies.due){
+            const bool invite=replies.waiting==touch::Invite;
+            double lifetime=invite?touch::inviteTime-(now-reaction.started):3.1;
+            if(!onDesk() || quiet || modal || reading() || quick.visible() || lifetime<.6 ||
+               (speech.active() && replies.waiting!=touch::Clap) || touchBlocked() ||
+               garden.scene!=Scene::Idle)replies.cancel();
+            else if(auto text=replies.pop(now)){
+                speech.say(hwnd,text,lifetime);
+                if(invite)replies.promptUntil=now+lifetime;
+            }
+        }
     }
     void updateGesture(double dt,POINT pt){
         if(garden.student.diary){
@@ -447,11 +519,11 @@
             afterFocus=0;quiet=hasFocus();applyExternal();
         }
         if(act.gift() && act.started && actStage==3 && garden.scene==Scene::Present){
-            bool hover=hitPart(pt)==3;
+            bool hover=hitPart(pt).part==touch::Gift;
             if(hover && !giftHover)speech.say(hwnd,L"尝一口");
             giftHover=hover;garden.serving.highlight=hover;
         }
-        previewTouch();
+        tickTouch(dt,pt);
         if(concluding && (garden.student.p.finish>=1 || garden.scene!=Scene::Read)){
             concluding=false;garden.focused=false;
             if(garden.scene==Scene::Read)garden.play(celebrateStudy?Scene::Stretch:afterDiary);
@@ -469,8 +541,8 @@
         updateGesture(dt,pt);
         const bool eat=garden.scene==Scene::Eat;
         bool roam=pet.roam;
-        if(quiet || act.id || plate.id || news.visible())pet.roam=false;
-        if(!down || dragged || preview || reading()){
+        if(quiet || act.id || plate.id || news.visible() || down || reaction.active())pet.roam=false;
+        if(!down || dragged || reaction.active() || reading() || garden.student.diary || plate.id){
             garden.tick(dt,area,size,(pt.x-pet.x-size*.5)/size,(pt.y-pet.y-size*.5)/size);
         }
         pet.roam=roam;
@@ -484,8 +556,7 @@
     void rememberOrTalk(){
         const auto now=secondsNow();
         if(affection>=0 && affectUntil>now){
-            const wchar_t* moods[]{L"帽檐都被你摸暖了。",L"我的脸还有点热呢。",L"刚刚牵手的感觉真好。"};
-            speech.say(hwnd,moods[affection]);affectUntil=0;return;
+            speech.say(hwnd,touch::recall[affection][touches.next()%3]);affectUntil=0;return;
         }
         if(shared && garden.status==Status::Idle && !plate.id && !shared->reserved && !lastRecall &&
            appetite(shared->state->satiety)==Appetite::Hungry){

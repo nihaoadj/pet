@@ -58,7 +58,7 @@ bool pixelArt(Painter& artist,Costume skin) {
         }
         if(kitty) {
             for(int i=3;i<6;++i)scenes[i]=Scene::KittyEntry;
-            times[3]=.46;times[4]=1.83;times[5]=3.77;
+            times[3]=1.68;times[4]=5.83;times[5]=7.77;
         }
     }
     for(int i=0;i<6;++i) {
@@ -186,7 +186,6 @@ bool entryPreview(Painter& artist,Scene scene) {
     role.play(scene);
     constexpr int fps=60;
     int frames=int(std::round((duration(scene)+.8)*fps));
-    if(scene==Scene::KittyEntry)frames=384;
     std::vector<unsigned> paper(n*n);
     const bool tulip=scene==Scene::TulipEntry;
     const bool stageBackground=idolScene(scene) || scene==Scene::Toolbox;
@@ -398,7 +397,7 @@ int main(int argc,char** argv) {
                 nymph && !std::strcmp(argv[2],"entry")?entryPreview(artist,Scene::NymphEntry):
                 nymph && !std::strcmp(argv[2],"swing")?entryPreview(artist,Scene::NymphSwing):
                 nymph && !std::strcmp(argv[2],"ward")?entryPreview(artist,Scene::NymphWard):
-                idol && !std::strcmp(argv[2],"turn")?entryPreview(artist,Scene::Toolbox):
+                (idol || kitty) && !std::strcmp(argv[2],"turn")?entryPreview(artist,Scene::Toolbox):
                 idol && !std::strcmp(argv[2],"bloom")?entryPreview(artist,Scene::IdolBloom):
                 tulip && !std::strcmp(argv[2],"entry")?entryPreview(artist,Scene::TulipEntry):
                 tulip && !std::strcmp(argv[2],"turn")?tulipPortrait(artist):

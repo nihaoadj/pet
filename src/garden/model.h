@@ -208,7 +208,7 @@ private:
     void arms(const Rig& r,const Frame& f);
     void restProps(const Rig& r);
     P mouth{},trayCenter{},trayHand{},toolHand{};
-    V faceCenter{},giftCenter{};
+    V giftCenter{};
     float giftRadius=0,handSpread=0;
     bool holdTray=false;
     Rig beforeMeal{},displayedRig{};
@@ -216,7 +216,8 @@ private:
     Scene lastScene=Scene::Still;
     double transitionStart=-1;
     float transitionWeight=0;
-    bool wasSeated=false;
+    bool wasSeated=false,wasReacting=false;
+    float freePalm=0,previousFreePalm=0;
     ArmPose previousArm[2]{};
     void settle(Rig& r,float weight) const;
     P mealPose(const Rig& r,const Frame& f,const feeding::Motion& m);
@@ -236,8 +237,9 @@ private:
 public:
     void init(Gdiplus::Bitmap& image);
     bool ready() const {return !texture.empty();}
-    V grip[2]{},deskOrigin{};
+    V grip[2]{},deskOrigin{},faceCenter{};
     bool live=false;
+    const ArmPose& freeArm() const {return displayedArm[1];}
     int contact(float x,float y) const;
     void draw(Gdiplus::Graphics& g,const Rig& r,const Frame& f,float px,unsigned* dib,V offset,PixelArt* style);
 };
