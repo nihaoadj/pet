@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 # Windows CNG holds the signing key in the current publisher account.
 [CmdletBinding()]
 param(
@@ -70,7 +70,7 @@ try{
     if($LASTEXITCODE){throw 'The client rejected the signed release.'}
     Write-Output "Signed v$Version in $dir ($sha)"
     if($Publish){
-        & gh release create "v$Version" $manifest $asset --repo $repo --title "Gardener Pixel v$Version" --notes ($Notes -join "`n") --latest
+        & gh release create "v$Version" $manifest $asset --repo $repo --title "园丁 v$Version" --notes ($Notes -join "`n") --latest
         if($LASTEXITCODE){throw 'Release upload failed'}
     }
 }finally{Pop-Location;$key.Dispose()}
