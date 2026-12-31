@@ -6,7 +6,7 @@ struct Info {
     uint64_t focusMinutes=0;
     bool custom=false,roam=false,top=false,tray=true,unread=false;
     bool feeding=false,canFeed=false,focus=false,paused=false,rest=false,reading=false;
-    bool readable=false,extend=false;
+    bool readable=false,extend=false,interacting=false;
     Scene entry=Scene::Idle,scene=Scene::Idle;
 };
 inline Layout layout(UINT page,const Info& info,const companion::State& s){
@@ -139,33 +139,49 @@ inline Layout layout(UINT page,const Info& info,const companion::State& s){
         button(ImportSave,L"导入存档",137,78,117,36);
         row(RecoverSave,L"恢复历史备份",122);
         row(OpenFolder,L"打开数据目录",166);
-        out.groups.push_back({218,L"像素版  v" GARDEN_LABEL});
-        row(ReleaseNotes,L"本次更新",245);
-    }else if(page==Updates){
-        using namespace updates;
-        auto& u=info.update;
-        out.heading=L"版本更新";
-        std::wstring version=L"当前  v" GARDEN_LABEL;
-        if(u.dot())version+=L"   →   v"+u.next.version;
-        out.groups.push_back({53,version});
-        out.groups.push_back({76,u.line()});
-        if(u.dot()){
-            for(int i=0;i<2;++i)if(!u.next.notes[i].empty())
-                out.groups.push_back({100+21*i,L"· "+u.next.notes[i]});
-        }else{
-            out.groups.push_back({102,L"自动下载后，下次启动时安装。"});
-            out.groups.push_back({123,L"专注、进食时不打扰你。"});
+        out.groups.push_back({218,L"Gardener  v" GARDEN_LABEL});
+        row(Changes,L"本次更新",245);
+    }else if(page==Updates || page==Restart || page==Changes){
+        using updates::Phase;
+        const auto& u=info.update;
+        const bool available=page!=Changes && u.dot();
+        const bool staged=available && (u.phase==Phase::Ready || u.phase==Phase::Busy);
+        const bool busy=info.focus || info.feeding || info.interacting;
+        out.avatar=info.custom?-1:info.skin;
+        out.version=L"v" GARDEN_LABEL;
+        if(available)out.version+=L"   →   v"+u.next.version;
+        else if(page==Updates)out.version=L"Gardener   "+out.version;
+        constexpr const wchar_t* installed[]{GARDEN_NOTE_1,GARDEN_NOTE_2};
+        for(int i=0;i<2;++i){
+            std::wstring note=available?u.next.notes[i]:installed[i];
+            if(!note.empty())out.groups.push_back({(page==Updates?87:116)+21*i,std::move(note)});
         }
-        bool staged=u.phase==Phase::Ready || u.phase==Phase::Busy;
-        if(u.dot() && !u.active()){
-            button(staged?InstallUpdate:GetUpdate,staged?L"立即更新":L"下载更新",14,151,117,34,
-                   Kind::Button,-1,true,true);
-            button(Close,L"稍后再说",137,151,117,34);
-        }else row(CheckUpdate,u.active()?u.line():L"检查更新",151,!u.active());
-        for(int i=0;i<3;++i)
-            button(Automatic+i,i==0?L"自动更新":i==1?L"仅提醒":L"手动检查",
-                14+i*82,197,76,35,Kind::Button,-1,!u.active(),i==int(u.mode));
-        button(ToggleReminder,L"园丁主动提醒",14,244,240,42,Kind::Switch,-1,true,u.remind);
+        if(page==Changes){
+            out.heading=L"本次更新";
+            out.groups.push_back({188,L"查看是否有新版本，或调整更新方式。"});
+            row(Updates,L"检查更新",222,true,true);
+        }else if(page==Restart){
+            out.heading=L"安装更新";
+            out.groups.push_back({187,!staged?L"更新状态已变化，请返回查看。":busy?
+                L"请等专注、进食或互动结束。":L"将保存进度并重启所有园丁。"});
+            out.groups.push_back({209,L"好感、日记和角色设置都会保留。"});
+            button(InstallUpdate,L"保存并重启",14,250,130,38,Kind::Button,-1,staged && !busy,staged && !busy);
+            button(Close,L"稍后",150,250,104,38);
+        }else{
+            out.heading=L"版本更新";
+            out.groups.push_back({144,staged && busy?L"活动结束后即可安装":u.phase==Phase::Busy && !busy?
+                L"下载完成，可重试安装":u.line()});
+            if(available && !u.active()){
+                bool enabled=!staged || !busy;
+                button(staged?UINT(Restart):UINT(GetUpdate),staged?L"安装更新":L"下载更新",
+                       14,173,130,34,Kind::Button,-1,enabled,enabled);
+                button(Close,L"稍后",150,173,104,34);
+            }else row(CheckUpdate,u.active()?L"请稍候…":L"检查更新",173,!u.active());
+            for(int i=0;i<3;++i)
+                button(Automatic+i,i==0?L"自动更新":i==1?L"仅提醒":L"手动检查",
+                    14+i*82,218,76,32,Kind::Button,-1,!u.active(),i==int(u.mode));
+            button(ToggleReminder,L"园丁主动提醒",14,259,240,36,Kind::Switch,-1,true,u.remind);
+        }
     }else if(page==Meal){
         out.heading=L"进食中";
         out.groups.push_back({96,L"等我吃完手里这份吧。"});
@@ -177,21 +193,30 @@ inline Layout layout(UINT page,const Info& info,const companion::State& s){
     return out;
 }
 
-inline Layout greeting(bool welcome,updates::Feature kind,unsigned variant){
+inline Layout greeting(bool welcome,updates::Feature kind,int avatar,const updates::Status& status){
     using updates::Feature;
-    Layout page;page.page=News;
-    bool wardrobe=welcome && kind==Feature::Skin;
-    if(welcome){
-        page.heading=wardrobe?L"有新衣服啦，帮我换上吗？":
-            kind==Feature::Action?L"我学会新动作啦，想看看吗？":L"嘿嘿，发现我有哪里不一样吗？";
+    Layout page;page.page=News;page.avatar=avatar;
+    page.version=welcome?L"v" GARDEN_LABEL:status.next.version.empty()?L"":L"v"+status.next.version;
+    UINT action=Updates;
+    const wchar_t* primary=L"查看更新";
+    if(!welcome){
+        page.heading=status.phase==updates::Phase::Ready?L"新版已下载":L"发现新版本";
+        page.summary=status.next.notes[0].empty()?L"来看看这次有什么变化吧。":status.next.notes[0];
+    }else if(kind==Feature::Skin){
+        page.heading=L"有新衣服啦";
+        page.summary=L"帮我试试这套新衣服吧。";
+        action=Closet;primary=L"去换装";
+    }else if(kind==Feature::Action){
+        page.heading=L"学会新动作啦";
+        page.summary=L"想再看我演示一次吗？";
+        action=Daily;primary=L"再看一次";
     }else{
-        page.heading=kind==Feature::Skin?L"听说我有新衣服可以穿啦！":
-            kind==Feature::Action?L"我又学会新本领啦！":
-            variant%2?L"我有新变化啦，要不要看看？":L"花园里有新消息，来看看吗？";
+        page.heading=L"更新完成啦";
+        page.summary=GARDEN_NOTE_1;
+        action=Changes;primary=L"看看变化";
     }
-    UINT action=!welcome?UINT(Updates):wardrobe?UINT(Closet):kind==Feature::Action?UINT(Daily):UINT(ReleaseNotes);
-    page.items.push_back({action,wardrobe?L"去换装":L"看看吧",14,38,117,30,Kind::Button,-1,true,true});
-    page.items.push_back({Close,L"待会儿",137,38,117,30});
+    page.items.push_back({action,primary,14,66,130,32,Kind::Button,-1,true,true});
+    page.items.push_back({Close,welcome?L"知道了":L"稍后",150,66,104,32});
     return page;
 }
 }

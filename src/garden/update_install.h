@@ -36,7 +36,7 @@ inline bool launchHelper(const Files& f){
     // input is a handle to this process, never an arbitrary destination path.
     Handle parent(OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,TRUE,GetCurrentProcessId()));
     if(!parent)return false;
-    Path gate=L"Local\\GardenerPixel.Apply."+std::to_wstring(GetCurrentProcessId());
+    Path gate=L"Local\\Gardener.Apply."+std::to_wstring(GetCurrentProcessId());
     Handle listening(CreateEventW(nullptr,TRUE,FALSE,gate.c_str()));
     if(!listening)return false;
     DeleteFileW(f.helper.c_str());
@@ -54,7 +54,7 @@ inline bool restoreFile(const Path& backup,const Path& path){
 inline int apply(const Files& f,HANDLE parent){
     Handle process(parent);
     auto exe=module(parent);
-    Path gate=L"Local\\GardenerPixel.Apply."+std::to_wstring(GetProcessId(parent));
+    Path gate=L"Local\\Gardener.Apply."+std::to_wstring(GetProcessId(parent));
     Handle listening(OpenEventW(EVENT_MODIFY_STATE,FALSE,gate.c_str()));
     if(exe.empty() || _wcsicmp(module().c_str(),f.helper.c_str()) || !listening || !SetEvent(listening.h) ||
        WaitForSingleObject(parent,30000)!=WAIT_OBJECT_0)return 1;

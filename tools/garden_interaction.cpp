@@ -1,5 +1,4 @@
 // Render the same layout, icons and hit targets as the layered popup.
-#define GARDENER_PIXEL
 #include "../src/garden/garden_main.cpp"
 #include <cassert>
 
@@ -92,22 +91,43 @@ int main(){
         {
             auto& u=info.update;
             u.phase=updates::Phase::Ready;u.next.code=updates::current+1;
-            u.next.version=L"1.2.1";u.next.notes[0]=L"优化园丁的挥手动作";u.next.notes[1]=L"改善同屏互动";
+            u.next.version=std::to_wstring(GARDEN_MAJOR)+L"."+std::to_wstring(GARDEN_MINOR)+
+                           L"."+std::to_wstring(GARDEN_PATCH+1);
+            u.next.notes[0]=L"优化园丁的挥手动作";u.next.notes[1]=L"改善同屏互动";
             auto main=layout(Main,info,state);
             assert(std::any_of(main.items.begin(),main.items.end(),[](const auto& item){return item.id==Settings && item.dot;}));
-            Bitmap board(846,492,PixelFormat32bppPARGB);
+            Bitmap board(1260,512,PixelFormat32bppPARGB);
             Graphics g(&board);g.Clear(Color(0xffdce8e1));
             auto paint=[&](Layout view,int x,int y){
-                Bitmap tile(402,view.page==News?129:462,PixelFormat32bppPARGB);
+                Bitmap tile(402,view.page==News?newsHeight*3/2:462,PixelFormat32bppPARGB);
                 { Graphics part(&tile);part.ScaleTransform(1.5f,1.5f);Art(part).draw(view,portrait); }
                 g.DrawImage(&tile,x,y);
             };
-            paint(layout(Updates,info,state),15,15);
-            paint(greeting(false,updates::Feature::General,1),429,27);
-            paint(greeting(true,updates::Feature::Skin,0),429,181);
-            paint(greeting(true,updates::Feature::Action,0),429,335);
+            paint(layout(Updates,info,state),15,25);
+            paint(layout(Restart,info,state),429,25);
+            paint(greeting(false,updates::Feature::General,info.skin,u),843,54);
+            paint(greeting(true,updates::Feature::General,info.skin,u),843,284);
             if(board.Save(L"build/gardener-updates.png",&png)!=Ok)return 2;
+            auto confirm=layout(Restart,info,state);
+            assert(confirm.items[confirm.hit(60,269)].id==InstallUpdate);
+            assert(confirm.items[confirm.hit(205,269)].id==Close);
+            assert(parentPage(Restart)==Updates && parentPage(Changes)==Data);
+            for(auto flag:{&info.focus,&info.feeding,&info.interacting}){
+                *flag=true;
+                assert(layout(Restart,info,state).hit(60,269)==-1);
+                assert(layout(Updates,info,state).hit(60,190)==-1);
+                *flag=false;
+            }
+            for(auto kind:{updates::Feature::General,updates::Feature::Skin,updates::Feature::Action}){
+                auto notice=greeting(false,kind,0,u),welcome=greeting(true,kind,0,u);
+                assert(notice.items.front().id==Updates && notice.version==L"v"+u.next.version);
+                assert(welcome.version==L"v" GARDEN_LABEL);
+                assert(welcome.items.front().id==(kind==updates::Feature::Skin?Closet:
+                    kind==updates::Feature::Action?Daily:Changes));
+                assert(notice.items.back().id==Close && welcome.items.back().id==Close);
+            }
             u={};
+            assert(layout(Restart,info,state).hit(60,269)==-1);
         }
         state.lastMinutes=53;
         if(!render(L"build/gardener-focus-slider.png",1.5f,2,12,12,{Main,Study}))return 2;

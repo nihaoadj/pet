@@ -1,13 +1,7 @@
 #pragma code_page(65001)
 #include <windows.h>
-#ifdef GARDENER_PIXEL
 #include "../src/garden/version.h"
-#else
-#define GARDEN_VERSION 1,0,0,0
-#define GARDEN_LABEL "1.0.0"
-#endif
 102 RCDATA "resources/garden/emma.png"
-#ifdef GARDENER_PIXEL
 // The first icon group is also the file icon in Explorer.
 101 ICON "build/garden-pixel.ico"
 103 ICON "build/garden-idol.ico"
@@ -25,9 +19,6 @@
 114 RCDATA "resources/garden/chuqing.png"
 117 ICON "build/garden-tulip.ico"
 118 RCDATA "resources/garden/tulip.png"
-#else
-101 ICON "build/garden.ico"
-#endif
 1 RT_MANIFEST "resources/garden.manifest"
 1 VERSIONINFO
 FILEVERSION GARDEN_VERSION
@@ -38,16 +29,10 @@ BEGIN
     BEGIN
         BLOCK "080404B0"
         BEGIN
-#ifdef GARDENER_PIXEL
-            VALUE "FileDescription", "园丁 · 艾玛·伍兹（像素版）"
-            VALUE "ProductName", "园丁 · 艾玛·伍兹（像素版）"
-            VALUE "OriginalFilename", "GardenerPixel.exe"
-            VALUE "Comments", GARDEN_SHOWCASE
-#else
-            VALUE "FileDescription", "园丁 · 艾玛·伍兹"
-            VALUE "ProductName", "园丁 · 艾玛·伍兹"
+            VALUE "FileDescription", "Gardener"
+            VALUE "ProductName", "Gardener"
             VALUE "OriginalFilename", "Gardener.exe"
-#endif
+            VALUE "Comments", GARDEN_SHOWCASE
             VALUE "FileVersion", GARDEN_LABEL
             VALUE "ProductVersion", GARDEN_LABEL
         END

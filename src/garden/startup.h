@@ -6,8 +6,11 @@
 #include <string>
 
 namespace garden::startup {
-constexpr wchar_t filename[]=L"园丁桌宠（像素版）.lnk";
-constexpr wchar_t description[]=L"登录 Windows 时启动园丁桌宠（GardenerPixel）";
+constexpr wchar_t filename[]=L"Gardener.lnk";
+constexpr wchar_t description[]=L"登录 Windows 时启动 Gardener";
+// Recognize shortcuts made by earlier versions without creating a second login entry.
+constexpr wchar_t legacyFilename[]=L"园丁桌宠（像素版）.lnk";
+constexpr wchar_t legacyDescription[]=L"登录 Windows 时启动园丁桌宠（GardenerPixel）";
 enum class State { Off, On, OtherPath, Conflict, Unavailable };
 
 struct Apartment {
@@ -32,12 +35,19 @@ struct Entry {
     }
     std::wstring path() const {return folder+L"\\"+filename;}
 
-    State state() const {
+    State state(std::wstring* checkedPath=nullptr) const {
         if(folder.empty() || program.empty())return State::Unavailable;
-        const auto file=path();
+        auto file=path();
+        auto expected=description;
         auto attr=GetFileAttributesW(file.c_str());
-        if(attr==INVALID_FILE_ATTRIBUTES)
-            return GetLastError()==ERROR_FILE_NOT_FOUND?State::Off:State::Unavailable;
+        if(attr==INVALID_FILE_ATTRIBUTES){
+            if(GetLastError()!=ERROR_FILE_NOT_FOUND)return State::Unavailable;
+            file=folder+L"\\"+legacyFilename;
+            expected=legacyDescription;
+            attr=GetFileAttributesW(file.c_str());
+            if(attr==INVALID_FILE_ATTRIBUTES)
+                return GetLastError()==ERROR_FILE_NOT_FOUND?State::Off:State::Unavailable;
+        }
         if(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))return State::Conflict;
         Apartment com;
         Microsoft::WRL::ComPtr<IShellLinkW> link;
@@ -48,8 +58,9 @@ struct Entry {
         wchar_t note[MAX_PATH]{},target[MAX_PATH]{};
         // Never resolve or execute the target when inspecting an existing link.
         if(FAILED(data->Load(file.c_str(),STGM_READ)) ||
-           FAILED(link->GetDescription(note,MAX_PATH)) || wcscmp(note,description)!=0)
+           FAILED(link->GetDescription(note,MAX_PATH)) || wcscmp(note,expected)!=0)
             return State::Conflict;
+        if(checkedPath)*checkedPath=file;
         if(link->GetPath(target,MAX_PATH,nullptr,SLGP_RAWPATH)!=S_OK ||
            CompareStringOrdinal(target,-1,program.c_str(),-1,TRUE)!=CSTR_EQUAL)
             return State::OtherPath;
@@ -57,9 +68,9 @@ struct Entry {
     }
 
     bool set(bool enabled) const {
-        State before=state();
+        auto file=path();
+        State before=state(&file);
         if(before==State::Conflict || before==State::Unavailable)return false;
-        const auto file=path();
         if(!enabled)return before==State::Off || DeleteFileW(file.c_str())!=FALSE;
         if(before!=State::Off)return before==State::On;
 

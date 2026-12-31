@@ -1,6 +1,5 @@
 // Native integration on a private desktop. Route only the menu selection
 // and mouse device through scripted values. No tray icons or user profiles.
-#define GARDENER_PIXEL
 #include <windows.h>
 #include <shellapi.h>
 #include <commdlg.h>
@@ -330,15 +329,35 @@ int main(int argc,char** argv){
                     updateChannel->requests.clear();
                     updateChannel->state.phase=updates::Phase::Ready;
                     updateChannel->state.next.code=updates::current+1;
+                    updateChannel->state.next.version=L"1.2.3";
+                    updateChannel->state.next.notes[0]=L"更新预览";
                 }
                 tapInteraction(settings,24,24); // Updates -> Settings
                 tapInteraction(settings,214,212);
+                tapInteraction(settings,70,190); // Install -> confirmation, no install yet.
+                tapInteraction(settings,200,269); // Later closes the card.
+                assert(!IsWindowVisible(settings));
                 {
                     std::lock_guard<std::mutex> guard(updateChannel->lock);
-                    assert(updateChannel->requests.empty()); // Already staged, no second request.
+                    assert(updateChannel->requests.empty());
+                }
+                settings=openInteraction(windows[1]);
+                tapInteraction(settings,234,282);
+                tapInteraction(settings,214,212);
+                tapInteraction(settings,70,190);
+                tapInteraction(settings,24,24); // Back to Updates.
+                tapInteraction(settings,70,190);
+                tapInteraction(settings,70,269); // Explicitly confirm, mocked channel only.
+                {
+                    std::lock_guard<std::mutex> guard(updateChannel->lock);
+                    assert(updateChannel->requests.size()==1 && updateChannel->requests.front()==updates::Request::Install);
+                    updateChannel->requests.clear();
                 }
                 tapInteraction(settings,24,24);
                 tapInteraction(settings,132,212);
+                tapInteraction(settings,125,262); // Read this version's notes without a modal dialog.
+                assert(IsWindowVisible(settings));
+                tapInteraction(settings,24,24);
                 tapInteraction(settings,72,95);
                 drive(350);
                 assert(std::filesystem::exists(root+L"\\sample.dat"));
@@ -349,7 +368,7 @@ int main(int argc,char** argv){
                     tapInteraction(panel,x,y);
                     drive(350);
                 };
-                puts("PASS: direct check, staged update, settings back navigation and data access");
+                puts("PASS: check, defer, back, confirm once, release notes and data access");
                 dispatch.ports[0].send({companion::Action::Touch,0,0});
                 drive(150);
                 assert(dispatch.ports[1].view->state->xp==6);

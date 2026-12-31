@@ -61,7 +61,14 @@ class Panel:private Layer {
             }
             return 0;
         case WM_TIMER:
-            if(page.page==News){close();return 0;}
+            if(page.page==News){
+                POINT p{};
+                if(GetCapture()==window || (GetCursorPos(&p) && WindowFromPoint(p)==window)){
+                    // Keep a reminder under the pointer readable without a frame timer.
+                    dismissAfter(2000);
+                }else close();
+                return 0;
+            }
             KillTimer(window,1);blossom=false;redraw();return 0;
         case WM_MOUSELEAVE:
             if(hot>=0 && !slider(pushed)){hot=-1;redraw();}

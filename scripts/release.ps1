@@ -43,6 +43,12 @@ try{
         $text=[IO.File]::ReadAllText($path)
         $text=$text -replace '#define GARDEN_SHOWCASE "[^"]+"',('#define GARDEN_SHOWCASE "'+$demo+'"')
         $text=$text -replace '#define GARDEN_BUILD \d+','#define GARDEN_BUILD 0'
+        # Keep the offline release card in sync with the two signed notes.
+        foreach($i in 0,1){
+            $macro='GARDEN_NOTE_'+($i+1)
+            $note=([string]$Notes[$i]).Replace('\','\\').Replace('"','\"').Replace('$','$$')
+            $text=$text -replace "#define $macro [^\r\n]*",('#define '+$macro+' L"'+$note+'"')
+        }
         foreach($i in 0..2){
             $macro=@('MAJOR','MINOR','PATCH')[$i]
             $text=$text -replace "#define GARDEN_$macro \d+","#define GARDEN_$macro $($v[$i])"
@@ -51,12 +57,12 @@ try{
         & .\scripts\build.cmd garden stage
         if($LASTEXITCODE){throw 'Build or tests failed'}
     }
-    $exe=Get-Item -LiteralPath 'build\GardenerPixel.exe'
+    $exe=Get-Item -LiteralPath 'build\Gardener.exe'
     if($exe.VersionInfo.Comments -cne $demo){throw 'Showcase does not match the built EXE. Rebuild with the intended feature and target.'}
-    if($exe.VersionInfo.ProductVersion -ne $Version -or $exe.VersionInfo.OriginalFilename -ne 'GardenerPixel.exe' -or $exe.Length -gt 67108864){throw 'Unexpected version or executable'}
+    if($exe.VersionInfo.ProductVersion -ne $Version -or $exe.VersionInfo.OriginalFilename -ne 'Gardener.exe' -or $exe.VersionInfo.ProductName -ne 'Gardener' -or $exe.Length -gt 67108864){throw 'Unexpected version or executable'}
     $dir=Join-Path $root "build\releases\v$Version"
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $asset=Join-Path $dir 'GardenerPixel.exe'
+    $asset=Join-Path $dir 'Gardener.exe'
     Copy-Item -LiteralPath $exe.FullName -Destination $asset
     $sha=(Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash
     $body=$encoding.GetBytes((@('GARDENER-PIXEL-1',$Version,"$($exe.Length)",$sha,$Feature)+$Notes -join "`n"))
@@ -70,7 +76,14 @@ try{
     if($LASTEXITCODE){throw 'The client rejected the signed release.'}
     Write-Output "Signed v$Version in $dir ($sha)"
     if($Publish){
-        & gh release create "v$Version" $manifest $asset --repo $repo --title "园丁 v$Version" --notes ($Notes -join "`n") --latest
-        if($LASTEXITCODE){throw 'Release upload failed'}
+        # v1.2.0 and v1.2.1 always request this exact URL. Both names serve one signed build.
+        $legacy=Join-Path $dir 'GardenerPixel.exe'
+        $download="https://github.com/$repo/releases/download/v$Version/Gardener.exe"
+        $description="[下载 Gardener.exe]($download)`n`n"+($Notes -join "`n")
+        [IO.File]::Copy($asset,$legacy,$false)
+        try{
+            & gh release create "v$Version" $asset "$legacy#旧版自动更新专用" $manifest --repo $repo --title "Gardener v$Version" --notes $description --latest
+            if($LASTEXITCODE){throw 'Release upload failed'}
+        }finally{Remove-Item -LiteralPath $legacy}
     }
 }finally{Pop-Location;$key.Dispose()}

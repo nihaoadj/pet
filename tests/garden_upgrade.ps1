@@ -1,4 +1,4 @@
-# Run in an x64 Visual Studio dev shell. All executables, keys and profiles
+﻿# Run in an x64 Visual Studio dev shell. All executables, keys and profiles
 # in this simulation are isolated from the desktop and the publisher account.
 # -Desktop also needs the object and resource files from a pixel build.
 param([switch]$Desktop)
@@ -21,6 +21,8 @@ try {
     }) -join '.'
     foreach($tag in 'skin:Nymph','action:Gift'){
         $header=$original -replace '#define GARDEN_SHOWCASE "[^"]+"',('#define GARDEN_SHOWCASE "'+$tag+'"')
+        $header=$header -replace '#define GARDEN_NOTE_1 [^\r\n]*','#define GARDEN_NOTE_1 L"Test"'
+        $header=$header -replace '#define GARDEN_NOTE_2 [^\r\n]*','#define GARDEN_NOTE_2 L""'
         [IO.File]::WriteAllText($versionHeader,$header)
         cl /nologo /std:c++17 /EHsc /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX tests\garden_update_tests.cpp user32.lib /Feprobe.exe
         if($LASTEXITCODE){throw 'Welcome test compile failed'}
@@ -36,14 +38,19 @@ try {
     [IO.File]::WriteAllText($versionHeader,$original)
     cl /nologo /std:c++17 /EHsc /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX tests\garden_update_tests.cpp user32.lib /Feprobe.exe
     if($LASTEXITCODE){throw 'Test compile failed'}
-    $trials=@('success','rollback')
+    $trials=@('success','success-local','success-legacy','rollback')
     if($Desktop){$trials+='EmmaWoodsPixel'}
     foreach($trial in $trials){
         $root=Join-Path $dir "$trial with spaces"
         if($trial -eq 'EmmaWoodsPixel'){$root=Join-Path $dir $trial}
         New-Item -ItemType Directory -Path "$root\updates"|Out-Null
-        $exe="$root\GardenerPixel.exe"
-        $candidate="$root\updates\GardenerPixel.exe"
+        # The updater replaces the running filename, even when the release URL is fixed.
+        $exe=switch($trial){
+            'success-local' {"$root\园丁.exe"}
+            'success-legacy' {"$root\GardenerPixel.exe"}
+            default {"$root\Gardener.exe"}
+        }
+        $candidate="$root\updates\Gardener.exe"
         Copy-Item probe.exe $exe
         if($trial -eq 'EmmaWoodsPixel'){
             Copy-Item "$base\src\*.h" src
@@ -57,7 +64,7 @@ try {
             Copy-Item "$PSScriptRoot\garden_showcase_upgrade.cpp" tests
             $header=$original -replace '#define GARDEN_MAJOR \d+','#define GARDEN_MAJOR 9999' -replace '#define GARDEN_(MINOR|PATCH) \d+','#define GARDEN_$1 0' -replace '#define GARDEN_SHOWCASE "[^"]+"','#define GARDEN_SHOWCASE "skin:Nymph"'
             [IO.File]::WriteAllText($versionHeader,$header)
-            $obj='model.obj','painter.obj','pixel.obj','garden-pixel.res' | ForEach-Object {"$base\build\$_"}
+            $obj='model.obj','painter.obj','pixel.obj','garden.res' | ForEach-Object {"$base\build\$_"}
             cl /nologo /std:c++17 /EHsc /MT /O2 /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS tests\garden_showcase_upgrade.cpp $obj gdiplus.lib gdi32.lib user32.lib ole32.lib shell32.lib uuid.lib comdlg32.lib "/Fe$candidate" /link /SUBSYSTEM:CONSOLE
             if($LASTEXITCODE){throw 'Desktop candidate compile failed'}
             [IO.File]::WriteAllText("$root\settings.ini","[Pet]`r`nCostume=0`r`nRoam=0`r`n")
@@ -87,15 +94,15 @@ try {
             continue
         }
         for($i=0;$i -lt 150;$i++){
-            if(!(Test-Path $manifest) -and ($trial -eq 'success' -or (Test-Path "$root\rollback.ok"))){break}
+            if(!(Test-Path $manifest) -and ($trial -ne 'rollback' -or (Test-Path "$root\rollback.ok"))){break}
             Start-Sleep -Milliseconds 100
         }
-        $expected=if($trial -eq 'success'){$new}else{$old}
+        $expected=if($trial -eq 'rollback'){$old}else{$new}
         if($i -eq 150 -or (Get-FileHash $exe).Hash -ne $expected -or
            (Get-FileHash "$root\companion.dat").Hash -ne (Get-FileHash "$root\expected.dat").Hash){
             throw "Invalid final state in $trial"
         }
-        Write-Output "PASS: $trial (separate process, replacement, save integrity)"
+        Write-Output "PASS: $trial ($(Split-Path $exe -Leaf), separate process, replacement, save integrity)"
     }
     $passed=$true
 }finally{

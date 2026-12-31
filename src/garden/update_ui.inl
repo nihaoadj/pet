@@ -2,12 +2,11 @@
         if(!updateChannel)return;
         using updates::Request;
         if(id==InstallUpdate){
-            if(hasFocus() || plate.id || act.id){
-                MessageBoxW(hwnd,L"请先结束专注或休息，等大家吃完、互动结束后再更新。",L"安装更新",MB_OK);
-                return;
-            }
-            if(MessageBoxW(hwnd,L"现在保存进度并重新启动所有园丁吗？",L"安装更新",
-                           MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES || !ready)return;
+            const auto status=updateChannel->view();
+            if(quick.current()!=interaction::Restart || !status.dot() ||
+               (status.phase!=updates::Phase::Ready && status.phase!=updates::Phase::Busy) ||
+               hasFocus() || plate.id || act.id){syncQuick();return;}
+            quick.update(quickPage(interaction::Updates));
         }
         constexpr Request actions[]{Request::Check,Request::Download,Request::Install,Request::Auto,
                                     Request::Notify,Request::Manual,Request::Toggle};
@@ -64,16 +63,10 @@
                 refresh();return;
             }
             endGreeting();
-            if(id==ReleaseNotes)dataMenu(id);
-            else if(id!=interaction::Close)interactionMenu(id);
+            if(id!=interaction::Close)interactionMenu(id);
         };
-        auto card=interaction::greeting(welcome,kind,unsigned(GetTickCount64()>>5));
-        if(demo.kind==updates::Feature::Skin)
-            card.heading=visitor?L"你好呀，我穿着新衣服来啦！":L"新衣服穿好啦，跟你打个招呼！";
-        if(demo.kind==updates::Feature::Action){
-            card.heading=L"看，这是我刚学会的动作！";
-            card.items[0].label=L"再看一次";
-        }
+        int avatar=costumeIndex(visitor?demo.costume:prefs.costume);
+        auto card=interaction::greeting(welcome,kind,avatar,updateChannel->view());
         RECT anchor=visitor?visitor->rect():RECT{};
         if(!news.open(hwnd,{area.left,area.top,area.right,area.bottom},std::move(card),roleIcons,visitor?&anchor:nullptr)){
             endGreeting();

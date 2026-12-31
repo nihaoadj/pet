@@ -1,6 +1,5 @@
 #include "../src/garden/painter.h"
 #include "../src/garden/pixel.h"
-#include "garden_export.h"
 #include <cstdio>
 #include <vector>
 #include <fcntl.h>
@@ -13,18 +12,6 @@ namespace {
 const CLSID png={0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
 #include "icon.h"
 #include "garden_icon.h"
-bool stand(Painter& artist) {
-    constexpr int size=1080;
-    Bitmap portrait(436,size,PixelFormat32bppPARGB);
-    Graphics g(&portrait);
-    LinearGradientBrush paper(Point(0,0),Point(436,size),
-                              Color(255,252,242,218),Color(255,194,212,197));
-    g.FillRectangle(&paper,0,0,436,size);
-    g.TranslateTransform((436-size)*.5f+9,-31);
-    g.ScaleTransform(float(size)/canvas,float(size)/canvas);
-    artist.draw(g,{{},Scene::Still});
-    return portrait.Save(L"build/garden-stand.png",&png)==Ok;
-}
 bool pixelArt(Painter& artist,Costume skin) {
     const bool detailed=skin!=Costume::Classic,nymph=skin==Costume::Nymph;
     const bool wilis=skin==Costume::Wilis;
@@ -264,70 +251,6 @@ bool entryPreview(Painter& artist,Scene scene) {
     }
     return true;
 }
-bool artwork(Painter& artist) {
-    constexpr int n=320;
-    Bitmap sheet(n*4,n*3,PixelFormat32bppPARGB);
-    Graphics g(&sheet);
-    g.Clear(Color(255,255,248,228));
-    SolidBrush spruce(Color(255,35,80,75));
-    g.FillRectangle(&spruce,0,n,n*4,n);
-    const Scene scenes[]{
-        Scene::Still,Scene::Lantern,Scene::Think,Scene::Gift,Scene::Run,Scene::Wave,
-        Scene::Read,Scene::Cheer,Scene::Toolbox,Scene::Dance,Scene::Kiss,Scene::Lookout};
-    const double ages[]{0,3.6,1.49,1.4,.288,.88,1.2,1.23,1.60,1.54,2.23,2.14};
-    for(int i=0;i<12;++i) {
-        g.ResetTransform();
-        g.TranslateTransform(float(i%4*n),float(i/4*n));
-        g.ScaleTransform(float(n)/canvas,float(n)/canvas);
-        Frame f{{Action::Idle,ages[i]+.22,ages[i]},scenes[i]};
-        artist.draw(g,f);
-    }
-    return sheet.Save(L"build/garden.png",&png)==Ok && stand(artist) && exportStandingModel(png) &&
-        icon("build/garden.ico",[&](Graphics& ctx,int edge) {
-            float s=edge/263.f;ctx.ScaleTransform(s,s);
-            ctx.TranslateTransform(-358,-61);
-            artist.draw(ctx,{{},Scene::Still});
-        });
-}
-bool animate(Painter& artist) {
-    _setmode(_fileno(stdout),_O_BINARY);
-    constexpr int w=720,h=720,size=616,fps=60;
-    Area a{0,0,w,h-20};
-    Garden garden(12);garden.pet.x=(w-size)*.5;garden.pet.y=a.bottom-size;garden.pet.roam=false;
-    Bitmap frame(w,h,PixelFormat32bppPARGB);
-    LinearGradientBrush sky(Point(0,0),Point(w,h),Color(255,252,242,218),Color(255,194,212,197));
-    for(Scene scene:{Scene::Idle,Scene::Lookout,Scene::Toolbox,Scene::Kiss,Scene::Shy,Scene::Call,Scene::Lantern,
-                     Scene::Dance,Scene::Jump,Scene::Think,Scene::Idle}) {
-        garden.perform(scene,a,size);
-        int count=int((duration(scene)+(scene==Scene::Idle?1.9:scene==Scene::Jump?.46:.26))*fps);
-        for(int i=0;i<count;++i) {
-            {
-                Graphics g(&frame);
-                g.FillRectangle(&sky,0,0,w,h);
-                auto f=garden.frame();
-                for(int j=0;j<10;++j){
-                    SolidBrush shadow(Color(BYTE(6*(1-3*f.lift())),31,47,32));
-                    g.FillEllipse(&shadow,w/2-112+j*9,656+j,224-18*j,29-2*j);
-                }
-                g.TranslateTransform(float(garden.pet.x),float(garden.pet.y-size*f.lift()));
-                g.ScaleTransform(float(size)/canvas,float(size)/canvas);
-                artist.draw(g,f);
-            }
-            Rect r(0,0,w,h);
-            BitmapData data{};
-            if(frame.LockBits(&r,ImageLockModeRead,PixelFormat32bppPARGB,&data)!=Ok)return false;
-            bool ok=std::fwrite(data.Scan0,w*4,h,stdout)==h;
-            frame.UnlockBits(&data);
-            if(!ok)return false;
-            garden.tick(1./fps,a,size,.25,-.25);
-        }
-    }
-    return true;
-}
-// One complete trip each way followed by a half-speed pass. Use the same
-// position integrator as the pet, including acceleration and the final step.
-// A desktop-size run, then all remaining actions grouped by duration.
-// The desktop window keeps the same physical size across editions.
 bool pixelReel(Painter& artist) {
     _setmode(_fileno(stdout),_O_BINARY);
     constexpr int w=1320,h=432,size=378,fps=60;
@@ -406,7 +329,7 @@ bool pixelReel(Painter& artist) {
     }
     return true;
 }
-bool gaitPreview(Painter& artist,bool pixel=false) {
+bool gaitPreview(Painter& artist) {
     _setmode(_fileno(stdout),_O_BINARY);
     constexpr int w=1440,h=432,size=412;
     Area area{0,0,w,h};
@@ -429,7 +352,7 @@ bool gaitPreview(Painter& artist,bool pixel=false) {
                 Graphics g(&frame);
                 g.FillRectangle(&bg,0,0,w,h);
                 g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
-                g.DrawString(pixel?L"新版":L"调整后",-1,&font,PointF(24,20),&ink);
+                g.DrawString(L"Gardener",-1,&font,PointF(24,20),&ink);
                 g.DrawString(slow==2?L"0.5 ×":L"1.0 ×",-1,&font,PointF(w-84,20),&ink);
                 g.FillRectangle(&tick,0,407,w,1);
                 for(int x=0;x<w;x+=32)g.FillRectangle(&tick,x,408,1,x%128?4:8);
@@ -466,11 +389,11 @@ int main(int argc,char** argv) {
         bool wilis=argc>1 && !std::strcmp(argv[1],"wilis");
         bool qing=argc>1 && !std::strcmp(argv[1],"chuqing");
         bool tulip=argc>1 && !std::strcmp(argv[1],"tulip");
-        if(tulip || qing || wilis || idol || nymph || kitty || (argc>1 && !std::strcmp(argv[1],"pixel"))) {
+        if(argc==1 || tulip || qing || wilis || idol || nymph || kitty || !std::strcmp(argv[1],"pixel")) {
             artist.pixelStyle(true);
             auto skin=tulip?Costume::Tulip:qing?Costume::Chuqing:wilis?Costume::Wilis:kitty?Costume::Kitty:nymph?Costume::Nymph:idol?Costume::Idol:Costume::Classic;
             artist.costume(skin);
-            ok=argc==2?pixelArt(artist,skin):
+            ok=argc<=2?pixelArt(artist,skin):
                 idol && !std::strcmp(argv[2],"entry")?entryPreview(artist,Scene::IdolEntry):
                 nymph && !std::strcmp(argv[2],"entry")?entryPreview(artist,Scene::NymphEntry):
                 nymph && !std::strcmp(argv[2],"swing")?entryPreview(artist,Scene::NymphSwing):
@@ -484,10 +407,8 @@ int main(int argc,char** argv) {
                 qing && !std::strcmp(argv[2],"chase")?entryPreview(artist,Scene::ChuqingChase):
                 (qing || wilis || kitty) && !std::strcmp(argv[2],"entry")?
                     entryPreview(artist,qing?Scene::ChuqingEntry:wilis?Scene::WilisBloom:Scene::KittyEntry):
-                !std::strcmp(argv[2],"gait")?gaitPreview(artist,true):pixelReel(artist);
+                !std::strcmp(argv[2],"gait")?gaitPreview(artist):pixelReel(artist);
         }
-        else if(argc>1 && !std::strcmp(argv[1],"gait"))ok=gaitPreview(artist);
-        else ok=argc>1?animate(artist):artwork(artist);
     }
     GdiplusShutdown(token);
     return ok?0:1;

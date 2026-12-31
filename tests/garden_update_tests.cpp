@@ -29,7 +29,8 @@ int wmain(int argc,wchar_t** argv){
             garden::companion::Store store;
             garden::companion::State s;
             assert(store.open(base,s)==garden::companion::Load::Fresh);
-            s.xp=42;assert(store.save(s));
+            // An unsolicited meal can legitimately defer the upgrade visitor.
+            s.care=false;s.xp=42;assert(store.save(s));
         }
         assert(CopyFileW((base/L"companion.dat").c_str(),(base/L"expected.dat").c_str(),TRUE));
         Release release;
@@ -39,6 +40,7 @@ int wmain(int argc,wchar_t** argv){
     if(argc==4 && Path(argv[1])==L"--verify"){
         std::string bytes=readSmall(argv[2]);Release r;
         assert(parse(bytes,r) && r.code==current && hashFile(argv[3],r.size)==r.sha);
+        assert(r.notes[0]==GARDEN_NOTE_1 && r.notes[1]==GARDEN_NOTE_2);
         auto scratch=fs::temp_directory_path()/(L"Garden.Welcome."+std::to_wstring(GetCurrentProcessId()));
         assert(fs::create_directory(scratch));
         Files files(scratch);assert(files.init() && writeSmall(files.manifest,bytes));

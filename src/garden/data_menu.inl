@@ -1,13 +1,5 @@
     // Resolve the shared profile even when opened from Role2..Role8.
     void dataMenu(UINT id){
-        if(id==ReleaseNotes){
-            MessageBoxW(hwnd,L"园丁像素版  v" GARDEN_LABEL L"\n\n"
-                L"自动检查并下载签名更新，下次启动时安装。\n"
-                L"园丁会在空闲时挥手提醒，新版首次见面还有小惊喜。\n\n"
-                L"在「设置 → 检查更新」里可以改为仅提醒、手动检查，或关闭园丁的主动提醒。",
-                L"本次更新",MB_OK);
-            return;
-        }
         auto dir=port->profile;
         if(dir.empty())return;
         if(id==OpenFolder){

@@ -4,30 +4,21 @@
 #include "../desktop.h"
 #include "startup.h"
 #include "roster.h"
-#ifdef GARDENER_PIXEL
 #include "dispatch.h"
 #include "updates.h"
 #include "showcase.h"
 #include "journal.h"
 #include "study_panel.h"
 #include "interaction_window.h"
-#endif
 #include <thread>
 #include <commdlg.h>
 #include <shellapi.h>
 
 namespace garden {
-#ifdef GARDENER_PIXEL
-constexpr bool pixelEdition=true;
+// Preserve the window identity and profile used by existing installations.
 constexpr wchar_t windowClass[]=L"EmmaWoods.Gardener.Pixel.Windows.v1";
-constexpr wchar_t title[]=L"园丁 · 艾玛·伍兹（像素版）";
+constexpr wchar_t title[]=L"Gardener";
 constexpr wchar_t settingsFolder[]=L"EmmaWoodsPixel";
-#else
-constexpr bool pixelEdition=false;
-constexpr wchar_t windowClass[]=L"EmmaWoods.Gardener.Windows.v1";
-constexpr wchar_t title[]=L"园丁 · 艾玛·伍兹";
-constexpr wchar_t settingsFolder[]=L"EmmaWoods";
-#endif
 constexpr UINT trayEvent=WM_APP+1,restore=WM_APP+2,signal=WM_APP+3;
 constexpr UINT rosterWarning=WM_APP+4;
 // Messages to the desktop's coordinator. No pointers to a pet's mutable
@@ -42,7 +33,7 @@ enum Command:UINT {
     ReplayEntry,PlayBreeze,PlayChase,
     Feed,Diary,Focus,Care,Social,StopMeal,FocusPause,FocusExtend,FocusCustom,FocusRest,FocusAntics,
     Focus15,Focus25,Focus45,Focus60,FocusJobs,PlayIdolBloom,PlaySwing,PlayWard,
-    AutoStart,RemoveRole,ExportSave,ImportSave,RecoverSave,OpenFolder,ReleaseNotes,
+    AutoStart,RemoveRole,ExportSave,ImportSave,RecoverSave,OpenFolder,
     CheckUpdate,GetUpdate,InstallUpdate,Automatic,RemindOnly,ManualCheck,ToggleReminder,
     Move=100,Zoom=1000,Alpha=2000
 };
@@ -52,9 +43,7 @@ constexpr int roleIcons[]{appIcon,103,104,109,111,113,117};
 static_assert(roleIcons[costumeIndex(int(Costume::Classic))]==appIcon);
 static_assert(std::size(roleNames)==costumeCount && std::size(roleIcons)==std::size(roleNames));
 static_assert(Tulip-Classic==costumeCount-1 && AddTulip-AddClassic==Tulip-Classic);
-#ifdef GARDENER_PIXEL
 #include "interaction_pages.inl"
-#endif
 
 class App:private FrameClock {
     HWND hwnd=nullptr;
@@ -78,7 +67,6 @@ class App:private FrameClock {
     double lastTick=0;
     Scene painted=Scene::Still;
     int reuse=0;
-#ifdef GARDENER_PIXEL
     interaction::Panel news;
     std::unique_ptr<updates::Visitor> visitor;
     Scene showcased=Scene::Idle;
@@ -87,7 +75,6 @@ class App:private FrameClock {
 #include "data_menu.inl"
 #include "interaction.inl"
 #include "update_ui.inl"
-#endif
     std::wstring skinPath() const {return prefs.directory+L"\\portrait.png";}
     void save() {
         KillTimer(hwnd,persist);
@@ -114,7 +101,6 @@ class App:private FrameClock {
         pet.constrain(area,size);
     }
     void refresh(double dt=0) {
-#ifdef GARDENER_PIXEL
         if(news.visible() && (!onDesk() || down || hasFocus() || garden.asleep() || plate.id ||
             garden.flying() || speech.active() || (garden.scene!=showcased && garden.scene!=Scene::Idle)))
             endGreeting();
@@ -123,12 +109,9 @@ class App:private FrameClock {
         if(quick.visible() && (panelScene!=garden.scene ||
             (quick.current()==interaction::Main && hasFocus() && !shared->session.rest &&
              panelFocusMinutes!=shared->focusedMinutes(companion::awakeTime()))))syncQuick();
-#endif
         bool force=dt==0;
         int desired=down?Pet::motionFps:garden.rate();
-#ifdef GARDENER_PIXEL
         if(visitor)desired=std::max(visitor->rate(),desired);
-#endif
         // Keep a whole number of display intervals per rendered pose.
         // E.g. on a 165 Hz monitor animate at 82.5 Hz with no timer drift.
         int step=1;
@@ -145,7 +128,7 @@ class App:private FrameClock {
         }
         if(hidden||modal || !ready)return;
         auto f=garden.frame();
-        f.live=pixelEdition;
+        f.live=true;
         double x=pet.x,y=pet.y-std::min(f.lift()*size,double(std::max(0,pet.y-area.top)));
         POINT pos{LONG(std::round(x)),LONG(std::round(y))};
         BYTE opacity=BYTE(prefs.opacity*255/100);
@@ -160,10 +143,8 @@ class App:private FrameClock {
         if(!surface.draw(hwnd,size,pos,f,float(x-pos.x),float(y-pos.y),opacity)) {
             PostMessageW(hwnd,WM_CLOSE,0,0);
         }
-        if constexpr(pixelEdition)snacks.follow(hwnd,garden,size);
-#ifdef GARDENER_PIXEL
+        snacks.follow(hwnd,garden,size);
         if(badge.visible())badge.follow(pos.x+size/2,clockBottom());
-#endif
         painted=garden.scene;
         reuse=skip;
     }
@@ -173,12 +154,10 @@ class App:private FrameClock {
         SetWindowLongPtrW(hwnd,GWL_EXSTYLE,pass?ex|WS_EX_TRANSPARENT:ex&~LONG_PTR(WS_EX_TRANSPARENT));
     }
     void show(bool visible) {
-        if constexpr(pixelEdition)snacks.cancel(garden);
-#ifdef GARDENER_PIXEL
+        snacks.cancel(garden);
         endGreeting();
         quick.close();
         if(!visible){interrupt();journal.close();lessons.close();badge.close();}
-#endif
         hidden=!visible && trayReady;
         speech.hide();
         if(!hidden)place();
@@ -190,42 +169,30 @@ class App:private FrameClock {
         if(!trayReady) {clickThrough(false);show(true);}
     }
     void identify() {
-        if constexpr(pixelEdition) {
-            const wchar_t* label=surface.artist.custom()?L"自定义立绘":
-                roleNames[costumeIndex(prefs.costume)];
-            auto name=std::wstring(label)+L" · "+std::to_wstring(slot+1)+L"（像素版）";
-            SetWindowTextW(hwnd,name.c_str());
-            tray.hIcon=LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(roleIcons[costumeIndex(prefs.costume)]));
-            wcscpy_s(tray.szTip,name.c_str());
-            wcscat_s(tray.szTip,L" · ");
-            wcscat_s(tray.szTip,garden.temperament());
-            wcscat_s(tray.szTip,L"  |  右键管理角色");
-            if(trayReady)Shell_NotifyIconW(NIM_MODIFY,&tray);
-        }
+        const wchar_t* label=surface.artist.custom()?L"自定义立绘":
+            roleNames[costumeIndex(prefs.costume)];
+        auto name=std::wstring(title)+L" · "+label+L" · "+std::to_wstring(slot+1);
+        SetWindowTextW(hwnd,name.c_str());
+        tray.hIcon=LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(roleIcons[costumeIndex(prefs.costume)]));
+        wcscpy_s(tray.szTip,name.c_str());
+        wcscat_s(tray.szTip,L" · ");
+        wcscat_s(tray.szTip,garden.temperament());
+        wcscat_s(tray.szTip,L"  |  右键管理角色");
+        if(trayReady)Shell_NotifyIconW(NIM_MODIFY,&tray);
     }
     void talk() {
         if(hidden)show(true);
-#ifdef GARDENER_PIXEL
         interrupt();
-#endif
         garden.play(garden.status==Status::Working?Scene::Read:Scene::Wave);
-#ifdef GARDENER_PIXEL
         rememberOrTalk();
-#else
-        speech.say(hwnd,garden.say());
-#endif
     }
     void begin(bool dbl) {
         if(modal||down||pass||hidden)return;
-#ifdef GARDENER_PIXEL
         quick.close();
-#endif
-        if constexpr(pixelEdition)snacks.cancel(garden);
+        snacks.cancel(garden);
         down=true;dragged=false;twice=dbl;
         press=cursor();
-#ifdef GARDENER_PIXEL
         armTouch();
-#endif
         drag.begin(press.x,press.y,secondsNow());
         RECT rect{};GetWindowRect(hwnd,&rect);origin={rect.left,rect.top};
         SetCapture(hwnd);
@@ -237,9 +204,7 @@ class App:private FrameClock {
         int dx=pt.x-press.x,dy=pt.y-press.y;
         if(!dragged) {
             if(std::abs(dx)<GetSystemMetrics(SM_CXDRAG)&&std::abs(dy)<GetSystemMetrics(SM_CYDRAG))return;
-#ifdef GARDENER_PIXEL
             interrupt();preview=false;
-#endif
             dragged=true;speech.hide();garden.play(Scene::Carry);
         }
         pet.x=origin.x+dx;pet.y=origin.y+dy;
@@ -253,21 +218,17 @@ class App:private FrameClock {
             if(!cancel && twice)garden.toggleRest();
             cancel=true;
         }
-#ifdef GARDENER_PIXEL
         if(!cancel)previewTouch();
         if(finishTouch(cancel))cancel=true;
         const bool chooseStudy=!cancel && !dragged && reading();
         if(!cancel && !dragged && !chooseStudy)interrupt();
-#endif
         down=false;
         if(GetCapture()==hwnd)ReleaseCapture();
         if(dragged){
             place();garden.release(cancel?Velocity{}:drag.velocity(),size);
             if(!garden.flying())SetTimer(hwnd,persist,650,nullptr);
         }
-#ifdef GARDENER_PIXEL
         else if(chooseStudy)chooseLesson();
-#endif
         else if(!cancel) {
             if(twice){speech.hide();garden.play(Scene::Jump);}
             else talk();
@@ -285,15 +246,11 @@ class App:private FrameClock {
         lastTick=std::max(scheduled,lastTick);
         POINT pt=cursor();
         bool flying=garden.flying();
-        if constexpr(pixelEdition)snacks.poll(garden,pt,size,dt);
-#ifdef GARDENER_PIXEL
+        snacks.poll(garden,pt,size,dt);
         garden.blueFlowers=entryScene()==Scene::WilisBloom;
         garden.nymph=entryScene()==Scene::NymphEntry;
         garden.chuqing=entryScene()==Scene::ChuqingEntry;
         accompany(dt,pt);
-#else
-        if(!down||dragged)garden.tick(dt,area,size,(pt.x-pet.x-size*.5)/size,(pt.y-pet.y-size*.5)/size);
-#endif
         if(flying&&!garden.flying())SetTimer(hwnd,persist,650,nullptr);
         refresh(dt);
     }
@@ -321,15 +278,13 @@ class App:private FrameClock {
         garden.play(Scene::Idle);
     }
     Scene entryScene() const {
-        if constexpr(pixelEdition) {
-            if(surface.artist.custom())return Scene::Idle;
-            if(prefs.costume==int(Costume::Idol))return Scene::IdolEntry;
-            if(prefs.costume==int(Costume::Tulip))return Scene::TulipEntry;
-            if(prefs.costume==int(Costume::Nymph))return Scene::NymphEntry;
-            if(prefs.costume==int(Costume::Chuqing))return Scene::ChuqingEntry;
-            if(prefs.costume==int(Costume::Wilis))return Scene::WilisBloom;
-            if(prefs.costume==int(Costume::Kitty))return Scene::KittyEntry;
-        }
+        if(surface.artist.custom())return Scene::Idle;
+        if(prefs.costume==int(Costume::Idol))return Scene::IdolEntry;
+        if(prefs.costume==int(Costume::Tulip))return Scene::TulipEntry;
+        if(prefs.costume==int(Costume::Nymph))return Scene::NymphEntry;
+        if(prefs.costume==int(Costume::Chuqing))return Scene::ChuqingEntry;
+        if(prefs.costume==int(Costume::Wilis))return Scene::WilisBloom;
+        if(prefs.costume==int(Costume::Kitty))return Scene::KittyEntry;
         return Scene::Idle;
     }
     bool hasEntry() const {
@@ -339,30 +294,23 @@ class App:private FrameClock {
         if(garden.asleep() && (id==Talk || id==Feed || id==ReplayEntry || id==PlayIdolBloom ||
            id==PlayBreeze || id==PlayChase || id==PlaySwing || id==PlayWard ||
            (id>=Move && id<Zoom)))return;
-#ifdef GARDENER_PIXEL
         if(companyCommand(id))return;
-#endif
-        if constexpr(pixelEdition) {
-            if(id==Feed) {
-                if(!hidden && !pass && !surface.artist.custom())
-                    snacks.open(hwnd,garden,area,size);
-                return;
-            }
-        }
-        if(id==Quit){
-            if constexpr(pixelEdition)PostThreadMessageW(coordinator,exitAll,0,0);
-            else DestroyWindow(hwnd);
+        if(id==Feed) {
+            if(!hidden && !pass && !surface.artist.custom())
+                snacks.open(hwnd,garden,area,size);
             return;
         }
-        if constexpr(pixelEdition) {
-            if(id>=AddClassic && id<=AddTulip) {
-                PostThreadMessageW(coordinator,addRole,MAKEWPARAM(int(costumes[id-AddClassic]),prefs.zoom),
-                                   reinterpret_cast<LPARAM>(hwnd));
-                return;
-            }
-            if(id==RemoveRole) {
-                removed=true;DestroyWindow(hwnd);return;
-            }
+        if(id==Quit){
+            PostThreadMessageW(coordinator,exitAll,0,0);
+            return;
+        }
+        if(id>=AddClassic && id<=AddTulip) {
+            PostThreadMessageW(coordinator,addRole,MAKEWPARAM(int(costumes[id-AddClassic]),prefs.zoom),
+                               reinterpret_cast<LPARAM>(hwnd));
+            return;
+        }
+        if(id==RemoveRole) {
+            removed=true;DestroyWindow(hwnd);return;
         }
         if(id==Hide){show(hidden);return;}
         if(id==Talk)talk();
@@ -385,41 +333,39 @@ class App:private FrameClock {
         if(id>=Zoom+50 && id<=Zoom+200){prefs.zoom=int(id-Zoom);place();}
         if(id>=Alpha+40 && id<=Alpha+100)prefs.opacity=int(id-Alpha);
         if(id==Import)importImage();
-        if constexpr(pixelEdition) {
-            if(id==AutoStart) {
-                const wchar_t* error=nullptr;
-                if(login==startup::State::Conflict)
-                    error=L"启动文件夹中已有同名文件，园丁没有改动它。请在 shell:startup 中检查「园丁桌宠（像素版）.lnk」。";
-                else if(login==startup::State::Unavailable)
-                    error=L"无法读取当前用户的启动文件夹或程序路径。请检查访问权限和路径长度。";
-                else if(!startup::Entry::current().set(login==startup::State::Off))
-                    error=L"无法更改开机自启动。请检查启动文件夹的访问权限，重新打开菜单查看状态。";
-                if(error)MessageBoxW(hwnd,error,title,MB_ICONWARNING);
-            }
-            if((id==ReplayEntry && hasEntry()) || (id==PlayIdolBloom && entryScene()==Scene::IdolEntry)) {
-                garden.play(id==PlayIdolBloom?Scene::IdolBloom:entryScene());
+        if(id==AutoStart) {
+            const wchar_t* error=nullptr;
+            if(login==startup::State::Conflict)
+                error=L"启动文件夹中已有同名文件，园丁没有改动它。请在 shell:startup 中检查 Gardener 的快捷方式。";
+            else if(login==startup::State::Unavailable)
+                error=L"无法读取当前用户的启动文件夹或程序路径。请检查访问权限和路径长度。";
+            else if(!startup::Entry::current().set(login==startup::State::Off))
+                error=L"无法更改开机自启动。请检查启动文件夹的访问权限，重新打开菜单查看状态。";
+            if(error)MessageBoxW(hwnd,error,title,MB_ICONWARNING);
+        }
+        if((id==ReplayEntry && hasEntry()) || (id==PlayIdolBloom && entryScene()==Scene::IdolEntry)) {
+            garden.play(id==PlayIdolBloom?Scene::IdolBloom:entryScene());
+            if(hidden)show(true);
+        }
+        if((id==PlayBreeze || id==PlayChase) && entryScene()==Scene::ChuqingEntry) {
+            garden.play(id==PlayBreeze?Scene::ChuqingBreeze:Scene::ChuqingChase);
+            if(hidden)show(true);
+        }
+        if((id==PlaySwing || id==PlayWard) && entryScene()==Scene::NymphEntry) {
+            garden.play(id==PlaySwing?Scene::NymphSwing:Scene::NymphWard);
+            if(hidden)show(true);
+        }
+        if(id>=Classic && id<=Tulip) {
+            const auto next=costumes[id-Classic];
+            bool changed=prefs.costume!=int(next);
+            prefs.costume=int(next);
+            surface.artist.costume(next);
+            if(changed && hasEntry()) {
+                garden.play(entryScene());
                 if(hidden)show(true);
-            }
-            if((id==PlayBreeze || id==PlayChase) && entryScene()==Scene::ChuqingEntry) {
-                garden.play(id==PlayBreeze?Scene::ChuqingBreeze:Scene::ChuqingChase);
-                if(hidden)show(true);
-            }
-            if((id==PlaySwing || id==PlayWard) && entryScene()==Scene::NymphEntry) {
-                garden.play(id==PlaySwing?Scene::NymphSwing:Scene::NymphWard);
-                if(hidden)show(true);
-            }
-            if(id>=Classic && id<=Tulip) {
-                const auto next=costumes[id-Classic];
-                bool changed=prefs.costume!=int(next);
-                prefs.costume=int(next);
-                surface.artist.costume(next);
-                if(changed && hasEntry()) {
-                    garden.play(entryScene());
-                    if(hidden)show(true);
-                } else if(changed && costumeScene(garden.scene))garden.play(Scene::Idle);
-                identify();
-                save();
-            }
+            } else if(changed && costumeScene(garden.scene))garden.play(Scene::Idle);
+            identify();
+            save();
         }
         if(id==Original){
             surface.artist.reset();
@@ -432,13 +378,9 @@ class App:private FrameClock {
     }
     void menu() {
         if(modal||down)return;
-#ifdef GARDENER_PIXEL
         endGreeting();
         quick.close();
-#endif
-        if constexpr(pixelEdition) {
-            if(garden.scene==Scene::Offer){snacks.cancel(garden);refresh();return;}
-        }
+        if(garden.scene==Scene::Offer){snacks.cancel(garden);refresh();return;}
         modal=true;speech.hide();refresh();
         HMENU root=CreatePopupMenu();
         auto item=[&](UINT id,const wchar_t* label,bool checked=false,bool enabled=true){
@@ -461,64 +403,56 @@ class App:private FrameClock {
             AppendMenuW(root,MF_POPUP,reinterpret_cast<UINT_PTR>(list),label);
         };
         item(Talk,L"和艾玛说话",false,!garden.asleep());
-#ifdef GARDENER_PIXEL
         item(Feed,L"投喂…",false,shared && onDesk() && !garden.asleep() && !reading() && (plate.id || garden.canFeed()));
         companyMenu(root);
-#endif
-        unsigned count=1;
-        if constexpr(pixelEdition) {
-            // A second window may be visible before its first settings
-            // write completes. Count real windows, including hidden pets.
-            count=0;
-            HWND h=nullptr;
-            while((h=FindWindowExW(nullptr,h,windowClass,nullptr))!=nullptr) {
-                DWORD pid=0;
-                GetWindowThreadProcessId(h,&pid);
-                if(pid==GetCurrentProcessId())++count;
-            }
-            HMENU roles=CreatePopupMenu();
-            for(unsigned i=0;i<std::size(roleNames);++i)
-                AppendMenuW(roles,MF_STRING,AddClassic+i,roleNames[i]);
-            bool full=count>=Roster::capacity;
-            AppendMenuW(root,MF_POPUP|(full?MF_GRAYED:0),reinterpret_cast<UINT_PTR>(roles),
-                        full?L"添加角色（已满）":L"添加角色");
-            HMENU wardrobe=CreatePopupMenu();
-            AppendMenuW(wardrobe,MF_STRING,Tulip,L"郁金香之梦");
-            AppendMenuW(wardrobe,MF_STRING,Chuqing,L"初晴");
-            AppendMenuW(wardrobe,MF_STRING,Wilis,L"维丽斯");
-            AppendMenuW(wardrobe,MF_STRING,Kitty,L"异想Hello Kitty");
-            AppendMenuW(wardrobe,MF_STRING,Nymph,L"宁芙奖");
-            AppendMenuW(wardrobe,MF_STRING,Idol,L"偶像系列");
-            AppendMenuW(wardrobe,MF_STRING,Classic,L"经典园丁");
-            CheckMenuRadioItem(wardrobe,Classic,Tulip,Classic+costumeIndex(prefs.costume),MF_BYCOMMAND);
-            AppendMenuW(root,MF_POPUP|(surface.artist.custom()?MF_GRAYED:0),
-                        reinterpret_cast<UINT_PTR>(wardrobe),L"皮肤");
-            if(!garden.asleep() && entryScene()==Scene::IdolEntry) {
-                item(ReplayEntry,L"偶像 · 星光开场",garden.scene==Scene::IdolEntry);
-                item(PlayIdolBloom,L"偶像 · 荆棘花绽",garden.scene==Scene::IdolBloom);
-            } else if(!garden.asleep() && entryScene()==Scene::NymphEntry) {
-                item(ReplayEntry,L"宁芙奖 · 踏花迎夏",garden.scene==Scene::NymphEntry);
-                item(PlaySwing,L"宁芙奖 · 花藤秋千",garden.scene==Scene::NymphSwing);
-                item(PlayWard,L"宁芙奖 · 花灵守护",garden.scene==Scene::NymphWard);
-            } else if(!garden.asleep() && entryScene()==Scene::TulipEntry) {
-                item(ReplayEntry,L"郁金香之梦 · 采露献花",garden.scene==Scene::TulipEntry);
-            } else if(!garden.asleep() && entryScene()==Scene::ChuqingEntry) {
-                item(ReplayEntry,L"初晴 · 伞下飞花",garden.scene==Scene::ChuqingEntry);
-                item(PlayBreeze,L"初晴 · 扶帽回眸",garden.scene==Scene::ChuqingBreeze);
-                item(PlayChase,L"初晴 · 追风拾帽",garden.scene==Scene::ChuqingChase);
-            } else if(!garden.asleep() && hasEntry())item(ReplayEntry,entryScene()==Scene::WilisBloom?L"维丽斯 · 蓝花之舞":L"重播专属出场");
+        // A second window may be visible before its first settings
+        // write completes. Count real windows, including hidden pets.
+        unsigned count=0;
+        HWND h=nullptr;
+        while((h=FindWindowExW(nullptr,h,windowClass,nullptr))!=nullptr) {
+            DWORD pid=0;
+            GetWindowThreadProcessId(h,&pid);
+            if(pid==GetCurrentProcessId())++count;
         }
+        HMENU roles=CreatePopupMenu();
+        for(unsigned i=0;i<std::size(roleNames);++i)
+            AppendMenuW(roles,MF_STRING,AddClassic+i,roleNames[i]);
+        bool full=count>=Roster::capacity;
+        AppendMenuW(root,MF_POPUP|(full?MF_GRAYED:0),reinterpret_cast<UINT_PTR>(roles),
+                    full?L"添加角色（已满）":L"添加角色");
+        HMENU wardrobe=CreatePopupMenu();
+        AppendMenuW(wardrobe,MF_STRING,Tulip,L"郁金香之梦");
+        AppendMenuW(wardrobe,MF_STRING,Chuqing,L"初晴");
+        AppendMenuW(wardrobe,MF_STRING,Wilis,L"维丽斯");
+        AppendMenuW(wardrobe,MF_STRING,Kitty,L"异想Hello Kitty");
+        AppendMenuW(wardrobe,MF_STRING,Nymph,L"宁芙奖");
+        AppendMenuW(wardrobe,MF_STRING,Idol,L"偶像系列");
+        AppendMenuW(wardrobe,MF_STRING,Classic,L"经典园丁");
+        CheckMenuRadioItem(wardrobe,Classic,Tulip,Classic+costumeIndex(prefs.costume),MF_BYCOMMAND);
+        AppendMenuW(root,MF_POPUP|(surface.artist.custom()?MF_GRAYED:0),
+                    reinterpret_cast<UINT_PTR>(wardrobe),L"皮肤");
+        if(!garden.asleep() && entryScene()==Scene::IdolEntry) {
+            item(ReplayEntry,L"偶像 · 星光开场",garden.scene==Scene::IdolEntry);
+            item(PlayIdolBloom,L"偶像 · 荆棘花绽",garden.scene==Scene::IdolBloom);
+        } else if(!garden.asleep() && entryScene()==Scene::NymphEntry) {
+            item(ReplayEntry,L"宁芙奖 · 踏花迎夏",garden.scene==Scene::NymphEntry);
+            item(PlaySwing,L"宁芙奖 · 花藤秋千",garden.scene==Scene::NymphSwing);
+            item(PlayWard,L"宁芙奖 · 花灵守护",garden.scene==Scene::NymphWard);
+        } else if(!garden.asleep() && entryScene()==Scene::TulipEntry) {
+            item(ReplayEntry,L"郁金香之梦 · 采露献花",garden.scene==Scene::TulipEntry);
+        } else if(!garden.asleep() && entryScene()==Scene::ChuqingEntry) {
+            item(ReplayEntry,L"初晴 · 伞下飞花",garden.scene==Scene::ChuqingEntry);
+            item(PlayBreeze,L"初晴 · 扶帽回眸",garden.scene==Scene::ChuqingBreeze);
+            item(PlayChase,L"初晴 · 追风拾帽",garden.scene==Scene::ChuqingChase);
+        } else if(!garden.asleep() && hasEntry())item(ReplayEntry,entryScene()==Scene::WilisBloom?L"维丽斯 · 蓝花之舞":L"重播专属出场");
         choicesMenu(L"个性动作",0,16);
         choicesMenu(L"日常动作",16,int(std::size(choices)));
         item(Nap,garden.asleep()?L"叫醒":L"休息");
         line();
-        auto login=startup::State::Off;
-        if constexpr(pixelEdition) {
-            login=startup::Entry::current().state();
-            bool elsewhere=login==startup::State::OtherPath;
-            item(AutoStart,elsewhere?L"开机自启动（其他路径）":L"开机自启动",
-                 login==startup::State::On || elsewhere);
-        }
+        auto login=startup::Entry::current().state();
+        bool elsewhere=login==startup::State::OtherPath;
+        item(AutoStart,elsewhere?L"开机自启动（其他路径）":L"开机自启动",
+             login==startup::State::On || elsewhere);
         item(Roam,L"自动活动",pet.roam);
         item(Pin,L"保持置顶",prefs.top);
         item(Pass,L"鼠标穿透（从托盘恢复）",pass,trayReady);
@@ -543,7 +477,6 @@ class App:private FrameClock {
     LRESULT handle(UINT msg,WPARAM w,LPARAM l) {
         if(msg==taskbar && ready){addTray();return 0;}
         switch(msg){
-#ifdef GARDENER_PIXEL
         case companion::delivered:receiveCompany();return 0;
         case updates::changed:
             if(ready && updateChannel){
@@ -556,28 +489,23 @@ class App:private FrameClock {
             if(w==study::ChooseTime){if(!hasFocus())interactionMenu(interaction::Study);return 0;}
             if(ready && shared && shared->session.id==uint64_t(l))studyInput(UINT(w));
             return 0;
-#endif
         case FoodTray::event:
-            if constexpr(pixelEdition) {
-                if(ready && !modal && !hidden) {
-                    snacks.input(garden,UINT(w),l,size);
-                    refresh();
-                }
+            if(ready && !modal && !hidden) {
+                snacks.input(garden,UINT(w),l,size);
+                refresh();
             }
             return 0;
         case WM_TIMER:
             KillTimer(hwnd,w);
             if(w==persist && !down && !garden.flying())save();
             if(w==relocate && !down){
-                if constexpr(pixelEdition)snacks.cancel(garden);
+                snacks.cancel(garden);
                 place();refresh();
             }
             return 0;
         case WM_DPICHANGED:case WM_SETTINGCHANGE:case WM_DISPLAYCHANGE:
-#ifdef GARDENER_PIXEL
             endGreeting();
             quick.close();
-#endif
             if(ready)SetTimer(hwnd,relocate,180,nullptr);
             return 0;
         case WM_LBUTTONDOWN:case WM_LBUTTONDBLCLK:begin(msg==WM_LBUTTONDBLCLK);return 0;
@@ -596,15 +524,11 @@ class App:private FrameClock {
             return 0;
         case WM_LBUTTONUP:end(false);return 0;
         case WM_CANCELMODE:
-            if constexpr(pixelEdition)snacks.cancel(garden);
+            snacks.cancel(garden);
             end(true);return 0;
         case WM_CAPTURECHANGED:end(true);return 0;
         case WM_RBUTTONUP:
-#ifdef GARDENER_PIXEL
             interactionMenu();
-#else
-            menu();
-#endif
             return 0;
         case WM_MOUSEACTIVATE:return MA_NOACTIVATE;
         case trayEvent:
@@ -618,12 +542,10 @@ class App:private FrameClock {
             return 0;
         case signal:
             if(w<=WPARAM(Status::Done)){
-#ifdef GARDENER_PIXEL
                 external=Status(w);
                 externalUntil=secondsNow()+(external==Status::Working?1800:external==Status::Done?5:0);
                 if(quiet){report();return 0;}
                 stopAct();
-#endif
                 garden.notify(Status(w));
                 if(!hidden&&!garden.occupied()&&w)speech.say(hwnd,garden.say());
                 refresh();
@@ -632,17 +554,13 @@ class App:private FrameClock {
         case WM_ENDSESSION:
             if(ready && w){
                 prefs.save(pet);
-#ifdef GARDENER_PIXEL
                 if(port)port->flush();
-#endif
             }
             return 0;
         case WM_DESTROY:
-#ifdef GARDENER_PIXEL
             endGreeting();quick.close();lessons.close();badge.close();
-#endif
             if(ready){
-                if constexpr(pixelEdition)snacks.cancel(garden);
+                snacks.cancel(garden);
                 ready=false;fps=0;prefs.save(pet);
                 Shell_NotifyIconW(NIM_DELETE,&tray);
             }
@@ -662,18 +580,12 @@ class App:private FrameClock {
 public:
     explicit App(unsigned index=0):slot(index),
         garden(unsigned(std::chrono::steady_clock::now().time_since_epoch().count())^GetCurrentThreadId(),index) {}
-#ifdef GARDENER_PIXEL
     void attach(companion::Port& endpoint,std::shared_ptr<updates::Channel> channel={}){
         updateChannel=std::move(channel);port=&endpoint;initCompany();
     }
-#endif
     static bool registerClass(HINSTANCE instance) {
-#ifdef GARDENER_PIXEL
         if(!interaction::Panel::registerClass(instance))return false;
-#endif
-        if constexpr(pixelEdition) {
-            if(!FoodTray::registerClass(instance))return false;
-        }
+        if(!FoodTray::registerClass(instance))return false;
         WNDCLASSW wc{};
         wc.style=CS_DBLCLKS;wc.lpfnWndProc=route;wc.hInstance=instance;
         wc.hCursor=LoadCursorW(nullptr,IDC_HAND);
@@ -685,12 +597,10 @@ public:
         if(!surface.artist.ready())return 1;
         coordinator=owner;
         prefs=std::move(settings);
-        surface.artist.pixelStyle(pixelEdition);
-        if constexpr(pixelEdition) {
-            const auto skin=costumeFrom(prefs.costume);
-            prefs.costume=int(skin);
-            surface.artist.costume(skin);
-        }
+        surface.artist.pixelStyle(true);
+        const auto skin=costumeFrom(prefs.costume);
+        prefs.costume=int(skin);
+        surface.artist.costume(skin);
         if(prefs.usePortrait && !prefs.directory.empty() &&
            GetFileAttributesW(skinPath().c_str())!=INVALID_FILE_ATTRIBUTES)
             surface.artist.load(skinPath());
@@ -702,11 +612,9 @@ public:
         pet.x=prefs.x;pet.y=prefs.y;
         size=MulDiv(defaultSize*prefs.zoom,GetDpiForWindow(hwnd),9600);
         place(!prefs.pinned);
-        if constexpr(pixelEdition) {
-            if(!prefs.pinned) {
-                pet.x=area.left+100;
-                pet.constrain(area,size);
-            }
+        if(!prefs.pinned) {
+            pet.x=area.left+100;
+            pet.constrain(area,size);
         }
         tray.cbSize=sizeof(tray);tray.hWnd=hwnd;tray.uID=1;tray.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP;
         tray.uCallbackMessage=trayEvent;tray.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(appIcon));
@@ -717,16 +625,13 @@ public:
         ready=true;addTray();show(true);
         if(added)save();
         if(coordinator)PostThreadMessageW(coordinator,joined,slot,reinterpret_cast<LPARAM>(hwnd));
-#ifdef GARDENER_PIXEL
         // Report again after registration, even if the first paint preceded join.
         reported={};report();
-#endif
         messageLoop(hwnd,[this](double scheduled){frame(scheduled);});
         return removed?2:0;
     }
 };
 
-#ifdef GARDENER_PIXEL
 // A modal popup or image picker must only pause its own character. Each
 // window owns its message pump and frame timer. The coordinator sleeps
 // between membership changes and is the sole writer of layout.ini.
@@ -903,7 +808,6 @@ private:
         return true;
     }
 };
-#endif
 
 void notifyWindows(UINT message,WPARAM value=0) {
     struct Event {UINT message;WPARAM value;} event{message,value};
@@ -919,14 +823,12 @@ void notifyWindows(UINT message,WPARAM value=0) {
 
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int) {
     using namespace garden;
-#ifdef GARDENER_PIXEL
     if(auto parent=updates::argument(args,L"--apply-garden ")){
         Preferences prefs;prefs.load(settingsFolder);
         return updates::apply(updates::Files(prefs.directory),parent);
     }
     updates::Handle updateSignal(updates::argument(args,L"--garden-updated "));
     if(updateSignal)args+=wcslen(args);
-#endif
     if(*args){
         WPARAM value=0;
         if(wcscmp(args,L"--working")==0)value=WPARAM(Status::Working);
@@ -948,18 +850,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int) {
     int result=1;
     if(Gdiplus::GdiplusStartup(&token,&input,nullptr)==Gdiplus::Ok) {
         if(App::registerClass(instance)) {
-#ifdef GARDENER_PIXEL
             Desktop desktop;
             result=desktop.run(updateSignal.h);
-#else
-            Preferences settings;
-            settings.load(settingsFolder);
-            App app;result=app.run(instance,std::move(settings));
-#endif
         }
     }
     if(token)Gdiplus::GdiplusShutdown(token);
     CloseHandle(mutex);
-    if(result && !wcsstr(GetCommandLineW(),L"--garden-updated "))MessageBoxW(nullptr,L"无法启动园丁桌宠。",title,MB_ICONERROR);
+    if(result && !wcsstr(GetCommandLineW(),L"--garden-updated "))MessageBoxW(nullptr,L"无法启动 Gardener。",title,MB_ICONERROR);
     return result;
 }

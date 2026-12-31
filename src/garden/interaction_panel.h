@@ -11,10 +11,12 @@
 
 namespace garden::interaction {
 constexpr int width=268,height=308;
-enum Page:UINT { Main=3000,Daily,Personality,Special,Closet,Add,Study,Settings,Meal,Data,Updates,Close,News };
-constexpr int newsHeight=86;
+enum Page:UINT { Main=3000,Daily,Personality,Special,Closet,Add,Study,Settings,Meal,Data,Updates,Close,News,Changes,Restart };
+constexpr int newsHeight=116;
 inline UINT parentPage(UINT page){
     if(page==Main || page==News)return Close;
+    if(page==Changes)return Data;
+    if(page==Restart)return Updates;
     return page==Data || page==Updates?Settings:Main;
 }
 constexpr int footerEdges[]{2,60,111,162,213,width-2};
@@ -35,7 +37,7 @@ struct Button {
 struct Layout {
     UINT page=Main;
     int minutes=0;
-    std::wstring heading,level,days,focusTime;
+    std::wstring heading,level,days,focusTime,version,summary;
     int xp=0,satiety=0,avatar=0;
     std::vector<Button> items;
     struct Label {int y;std::wstring text;};
@@ -151,8 +153,15 @@ public:
         cut(2,2,width-4,extent-4,6,paper);
         if(page.page==News){
             for(int j=0;j<4;++j)box(width/2-8+j*2,extent+j*2,16-j*4,2,ink);
-            sprite(12,12,4,2);
-            text(37,6,226,28,page.heading,ink);
+            cut(13,11,44,44,6,sage);
+            portrait(page.avatar,13,11,44);
+            sprite(47,44,4,1);
+            text(64,10,124,23,page.heading,ink,0,0);
+            if(!page.version.empty()){
+                cut(187,12,67,19,4,sage);
+                text(187,11,67,20,page.version,ink,-1);
+            }
+            text(64,34,194,22,page.summary,muted,-1,0);
         }else if(page.page==Main){
             cut(14,13,54,54,8,0xffdcead0);
             portrait(page.avatar,14,13,54);
@@ -171,7 +180,24 @@ public:
             text(42,11,184,28,page.heading,ink,1);
             box(14,47,240,1,line);
         }
-        for(auto& group:page.groups)text(15,group.y,238,22,group.text,muted,-1,0);
+        if(page.page==Updates || page.page==Changes || page.page==Restart){
+            bool compact=page.page==Updates;
+            cut(14,57,240,compact?84:115,6,sage);
+            if(compact){
+                sprite(24,69,4,1);
+                text(41,61,207,26,page.version,ink,0,0);
+            }else{
+                cut(24,67,42,42,6,light);
+                portrait(page.avatar,24,67,42);
+                text(74,64,168,26,L"Gardener",ink,1,0);
+                text(74,88,168,21,page.version,muted,-1,0);
+            }
+            for(auto& group:page.groups){
+                bool note=group.y<(compact?141:172);
+                if(note)box(26,group.y+10,4,4,leaf);
+                text(note?34:14,group.y,note?216:240,22,group.text,note?ink:muted,-1,note?0:1);
+            }
+        }else for(auto& group:page.groups)text(15,group.y,238,22,group.text,muted,-1,0);
         for(int i=0;i<int(page.items.size());++i){
             const auto& b=page.items[i];
             bool focus=i==hot && b.enabled;

@@ -137,7 +137,7 @@ inline std::string hashFile(const Path& path,DWORD expected=0){
 struct Files {
     Path root,dir,config,manifest,image,helper;
     explicit Files(Path base):root(std::move(base)),dir(root+L"\\updates\\"),config(dir+L"settings.ini"),
-        manifest(dir+L"pending.update"),image(dir+L"GardenerPixel.exe"),helper(dir+L"apply.exe"){}
+        manifest(dir+L"pending.update"),image(dir+L"Gardener.exe"),helper(dir+L"apply.exe"){}
     bool init()const{
         if(root.empty())return false;
         auto folder=root+L"\\updates";
@@ -161,7 +161,7 @@ struct Internet {
 template<class Consume>
 bool fetch(const Path& relative,DWORD limit,const std::atomic<bool>& stop,Consume consume){
     if(stop)return false;
-    Internet session{WinHttpOpen(L"GardenerPixel/" GARDEN_LABEL,WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    Internet session{WinHttpOpen(L"Gardener/" GARDEN_LABEL,WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                   WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0)};
     if(!session.h || !WinHttpSetTimeouts(session.h,5000,6000,8000,12000))return false;
     Internet host{WinHttpConnect(session.h,L"github.com",INTERNET_DEFAULT_HTTPS_PORT,0)};
@@ -190,7 +190,7 @@ inline bool download(const Files& f,const Release& r,const std::string& data,con
     {
         Handle file(CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr));
         if(!file)return false;
-        ok=fetch(L"download/v"+r.version+L"/GardenerPixel.exe",r.size,stop,[&](const char* p,DWORD n){
+        ok=fetch(L"download/v"+r.version+L"/Gardener.exe",r.size,stop,[&](const char* p,DWORD n){
             DWORD written=0;return WriteFile(file.h,p,n,&written,nullptr) && written==n;
         }) && FlushFileBuffers(file.h);
     }

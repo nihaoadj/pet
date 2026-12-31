@@ -23,7 +23,7 @@
         info.focus=hasFocus();info.reading=reading();info.readable=reported.readable;
         info.rest=shared->session.rest;info.extend=shared->session.minutes<=175;
         info.paused=shared->session.paused || shared->reader<0;
-        info.feeding=plate.id!=0;
+        info.feeding=plate.id!=0;info.interacting=act.id!=0;
         info.canFeed=onDesk() && !info.focus && garden.canFeed();
         info.days=std::max(1,shared->day-shared->state->firstDay+1);
         info.focusMinutes=panelFocusMinutes=shared->focusedMinutes(companion::awakeTime());
@@ -55,7 +55,7 @@
         }
         int minutes=quick.minutes();
         quick.close();
-        if(id>=ExportSave && id<=ReleaseNotes){
+        if(id>=ExportSave && id<=OpenFolder){
             modal=true;refresh();
             dataMenu(id);
             modal=false;if(ready)refresh();

@@ -1,6 +1,5 @@
 // Candidate for garden_upgrade.ps1 -Desktop. Exercise real startup and
 // window rendering with a private desktop and a disposable LocalAppData.
-#define GARDENER_PIXEL
 #include <windows.h>
 #include <shlobj.h>
 #include <cassert>
