@@ -126,7 +126,8 @@ struct Rig {
 };
 
 inline Rig solve(const Frame& f) {
-    Scene s=f.scene;
+    const bool guided=f.scene==Scene::Idle && f.guided.weight>0;
+    Scene s=guided?Scene::Walk:f.scene;
     const Pose p=s==Scene::Still?Pose{}:f.pose;
     const float a=float(s==Scene::Sleep?std::min(p.age,settleTime(f.restPose)):std::fmod(p.age,7200.));
     const float t=float(std::fmod(p.time,7200.));
@@ -156,7 +157,7 @@ inline Rig solve(const Frame& f) {
     const float breeze=std::sin(t*2.31f);
     Rig r;
     if(travel) {
-        r.gait=gait::pose(run,a,f.strideScale);
+        r.gait=guided?f.guided.pose():gait::pose(run,a,f.strideScale);
         amount=r.gait.weight;
     }
     r.amount=amount;
@@ -306,8 +307,9 @@ inline Rig solve(const Frame& f) {
     }
     case Scene::Walk: case Scene::Run: {
         const auto& g=r.gait;
-        r.yaw=(1.5f*breeze+float(p.gazeX)*2.f-13.f)*restWeight+p.facing*g.angle*amount;
-        r.look=amount*(.22f*g.turn-(run?12.f:9.f)*p.facing);
+        const int facing=guided?f.guided.direction:p.facing;
+        r.yaw=(1.5f*breeze+float(p.gazeX)*2.f-13.f)*restWeight+facing*g.angle*amount;
+        r.look=amount*(.22f*g.turn-(run?12.f:9.f)*facing);
         torso=g.bank;head=-.7f*g.bank;hem=-.6f*g.bank;
         x=g.sway*modelScale;y=g.drop*modelScale;
         bow=run?.61f+.07f*std::sin(g.foot[0].phase*12.56637f-.82f):.024f+.045f*g.trail;
@@ -416,14 +418,15 @@ inline Rig solve(const Frame& f) {
         leg.ankle.y+=r.lowering;
         leg.ankle.x-=r.seat*(i?2.f:10.f);
     }
-    if(s==Scene::Idle) {
+    if(f.scene==Scene::Idle) {
         // Keep the ground contact separate from the small weight shift.
         const auto& h=f.reaction;
-        const V drift{h[touch::Lean],h[touch::Dip]};
+        const float followHand=guided?1-amount:1;
+        const V drift=V{h[touch::Lean],h[touch::Dip]}*followHand;
         r.belt=r.belt+drift*.56f;
         r.chin=r.chin+drift+V{0,8*h[touch::Pitch]};
-        r.nod+=h[touch::Pitch];r.look+=h[touch::Look];
-        r.tilt+=h[touch::Roll];r.twist+=drift.x*.11f;
+        r.nod+=h[touch::Pitch];r.look+=h[touch::Look]*followHand;
+        r.tilt+=h[touch::Roll]*followHand;r.twist+=drift.x*.11f;
         r.skirt-=drift.x*.08f;
         for(int i=0;i<2;++i) {
             auto& arm=r.arm[i];

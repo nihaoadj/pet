@@ -1,10 +1,12 @@
 #include "../src/garden/roster.h"
+#include "../src/garden/animation.h"
 #include <cassert>
 #include <cstdio>
 
 using garden::Roster;
 
 int main() {
+    using namespace garden;
     _set_abort_behavior(0,_WRITE_ABORT_MSG|_CALL_REPORTFAULT);
     _set_error_mode(_OUT_TO_STDERR);
     assert(Roster::folder(L"profiles",0)==L"profiles");
@@ -12,10 +14,33 @@ int main() {
     assert(Roster::vacancy(0b0101)==1);
     assert(Roster::vacancy(0b0110)==0);
     assert(Roster::vacancy(Roster::mask)==Roster::capacity);
+    static_assert(int(Costume::Leo)==8 && characterFrom(8)==Costume::Leo &&
+                  costumeFrom(8)==Costume::Idol && characterFrom(6)==Costume::Idol &&
+                  characterFrom(9)==Costume::Idol && characterCount==8 && costumeCount==7);
+    assert(roleSize(8,100,96)==210 && roleSize(8,75,96)==158 && roleSize(8,100,144)==315);
+    assert(roleSize(0,100,96)==168 && roleSize(7,150,144)==378);
+    {
+        Garden actor(42,1);actor.useLeo();
+        Area field{0,0,1280,800};
+        actor.pet.x=400;actor.pet.y=590;
+        bool nod=false,walk=false;
+        for(int i=0;i<1500;++i){
+            actor.tick(.1,field,210,0,0);
+            assert(actor.scene==Scene::Idle || actor.scene==Scene::Nod || actor.scene==Scene::Walk);
+            if(i<200)assert(actor.scene==Scene::Idle);
+            nod|=actor.scene==Scene::Nod;walk|=actor.scene==Scene::Walk;
+        }
+        assert(nod && walk);
+        actor.pet.roam=false;actor.play(Scene::Idle);
+        for(int i=0;i<500;++i)actor.tick(.1,field,210,0,0);
+        assert(actor.scene==Scene::Idle && actor.pet.pose.age>49);
+    }
     std::array<RECT,Roster::capacity> slots{};
     slots[0]={-240,80,0,320};
     Area left{-1000,0,0,800};
     auto neighbor=Roster::beside(slots[0],left,240,slots);
+    auto leo=Roster::beside(slots[0],left,300,slots);
+    assert(leo.x+300<=slots[0].left && leo.y+300==slots[0].bottom);
     assert(neighbor.x>=left.left && neighbor.x+240<=slots[0].left && neighbor.y==80);
     slots[1]={neighbor.x,neighbor.y,neighbor.x+240,neighbor.y+240};
     auto third=Roster::beside(slots[0],left,240,slots);

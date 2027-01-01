@@ -61,7 +61,7 @@ class Panel:private Layer {
             }
             return 0;
         case WM_TIMER:
-            if(page.page==News){
+            if(page.page==News || page.page==Chat){
                 POINT p{};
                 if(GetCapture()==window || (GetCursorPos(&p) && WindowFromPoint(p)==window)){
                     // Keep a reminder under the pointer readable without a frame timer.
@@ -130,7 +130,7 @@ public:
         return RegisterClassW(&wc)!=0;
     }
     bool visible()const{return buffer() && window && IsWindowVisible(window);}
-    void dismissAfter(UINT ms){if(window && page.page==News)SetTimer(window,1,ms,nullptr);}
+    void dismissAfter(UINT ms){if(window && (page.page==News || page.page==Chat))SetTimer(window,1,ms,nullptr);}
     UINT current()const{return page.page;}
     int minutes()const{return page.minutes;}
     void close(){
@@ -154,7 +154,8 @@ public:
     bool open(HWND owner,RECT bounds,Layout next,const int* groups,const RECT* anchor=nullptr){
         if(!window){
             DWORD style=WS_EX_TOOLWINDOW|WS_EX_LAYERED|WS_EX_TOPMOST;
-            window=CreateWindowExW(style,name,L"艾玛的互动面板",WS_POPUP,0,0,0,0,owner,
+            const wchar_t* caption=next.avatar==leoIndex?L"厂长的互动面板":L"艾玛的互动面板";
+            window=CreateWindowExW(style,name,caption,WS_POPUP,0,0,0,0,owner,
                                     nullptr,GetModuleHandleW(nullptr),this);
         }
         RECT pet{};
@@ -162,7 +163,7 @@ public:
         if(anchor)pet=*anchor;
         int dx=bounds.right-bounds.left,dy=bounds.bottom-bounds.top;
         bool news=next.page==News;
-        int extent=news?newsHeight:interaction::height;
+        int extent=pageHeight(next.page);
         scale=std::min({GetDpiForWindow(owner)/96.f,float(dx)/interaction::width,float(dy)/extent});
         if(scale<=0)return false;
         int w=std::min(dx,int(std::ceil(interaction::width*scale)));
@@ -172,6 +173,7 @@ public:
         if(news && pet.top>=bounds.top+h){
             pos={std::clamp<LONG>((pet.left+pet.right-w)/2,bounds.left,bounds.right-w),pet.top-h};
         }
+        KillTimer(window,1);blossom=false;
         icons=groups;page=std::move(next);hot=pushed=-1;
         if(!redraw()){close();return false;}
         if(news){

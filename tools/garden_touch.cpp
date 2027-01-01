@@ -150,6 +150,70 @@ bool wrists(Painter& artist){
     }
     return sheet.Save(L"build/touch-wrists.png",&png)==Ok;
 }
+// The same desktop pointer path for the before/after strips and the movie.
+bool guide(Painter& artist,bool movie,bool baseline){
+    constexpr int w=960,h=392,n=300,cell=194;
+    constexpr int keys[]{95,176,260,376,428,506,546};
+    std::vector<unsigned> pixels(w*h);
+    Bitmap frame(w,h,w*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(pixels.data()));
+    Bitmap strip(cell*int(std::size(keys)),200*(baseline?1:costumeCount),PixelFormat32bppPARGB);
+    Graphics grid(&strip);
+    if(movie)_setmode(_fileno(stdout),_O_BINARY);
+    for(int i=0;i<(movie||baseline?1:costumeCount);++i){
+        artist.costume(costumes[i]);
+        touch::Gesture hand;
+        HandGuide lead;
+        touch::Hit target{touch::Hand,1,125,86};
+        double x=0;
+        int col=0;
+        for(int k=0;k<564;++k){
+            const float t=k/60.f;
+            auto ramp=[&](float start,float span){return touch::ease((t-start)/span);};
+            float arc=ramp(1,.72f);
+            float dx=.106f*std::sin(arc*3.14159f)+.56f*ramp(1.74f,1.6f)
+                     +1.13f*ramp(3.75f,.93f)-1.98f*ramp(6.5f,1.4f);
+            float dy=-.15f*arc+.036f*std::sin(t*4)*arc;
+            hand.tick(t);
+            if(k==6)hand.begin(target,t);
+            if(k==36)hand.hold(target,t);
+            if(baseline){
+                if(hand.continuous())hand.follow(dx*canvas,dy*canvas,1/60.f);
+            }else if(hand.action==touch::Hold || lead.step.weight>0)
+                lead.advance(hand,1/60.f,dx*n-x,dy*n,x,n,-30,w-180-n/2);
+            if(k==513)hand.end(t);
+            if(!movie && (col==int(std::size(keys)) || k!=keys[col]))continue;
+            Frame f;f.pose.age=f.pose.time=t;f.reaction=hand.sample(t);
+            f.guided=lead.step;
+            f.pose.gazeX=std::clamp(dx-x/n+.12,-.5,.5);f.pose.gazeY=dy+.05f;
+            if(!movie){
+                int xx=cell*col++,yy=200*i;
+                grid.SetClip(Rect(xx,yy,cell,200));
+                SolidBrush bg(Color(i%2?0xff234a46:0xfffaf4df));
+                grid.FillRectangle(&bg,xx,yy,cell,200);
+                draw(grid,artist,f,xx+cell/2,yy+16,168);
+                grid.ResetClip();
+                continue;
+            }
+            {
+                Graphics g(&frame);
+                g.Clear(Color(0xfffaf4df));
+                SolidBrush ink(Color(0xff204945)),dot(Color(0xffed7845));
+                Font title(L"Microsoft YaHei UI",21,FontStyleBold,UnitPixel);
+                const wchar_t* label=t<1.74f?L"长按空手，近处画弧":t<3.75f?L"慢慢拉远，跟着走":
+                    t<6.5f?L"拉远小跑，靠近收步":k<513?L"反向牵引，先停再转身":L"松手，留在这里";
+                g.DrawString(label,-1,&title,PointF(30,22),&ink);
+                draw(g,artist,f,180+int(std::round(x)),68,n);
+                g.SetSmoothingMode(SmoothingModeAntiAlias);
+                float px=180+n*((target.x-6)/canvas+dx),py=68+n*((target.y+453)/canvas+dy);
+                Pen edge(Color(0xff234a46),2);
+                g.DrawEllipse(&edge,px-8,py-8,16.f,16.f);
+                if(k>=6 && k<513)g.FillEllipse(&dot,px-5,py-5,10.f,10.f);
+            }
+            if(fwrite(pixels.data(),4,pixels.size(),stdout)!=pixels.size())return false;
+        }
+    }
+    return movie || strip.Save(baseline?L"build/guide-before.png":L"build/guide-skins.png",&png)==Ok;
+}
 bool sizes(Painter& artist){
     constexpr int width=180*costumeCount;
     Bitmap sheet(width,420,PixelFormat32bppPARGB);
@@ -240,6 +304,8 @@ int main(int argc,char** argv){
             else if(argc>1 && std::strcmp(argv[1],"demo")==0)ok=demo(artist,false);
             else if(argc>1 && std::strcmp(argv[1],"reel")==0)ok=demo(artist,true);
             else if(argc>1 && std::strcmp(argv[1],"wrists")==0)ok=wrists(artist);
+            else if(argc>1 && std::strcmp(argv[1],"guide")==0)ok=guide(artist,false,true) && guide(artist,false,false);
+            else if(argc>1 && std::strcmp(argv[1],"guide-reel")==0)ok=guide(artist,true,false);
             else if(argc>1 && std::strcmp(argv[1],"poses")==0)ok=poses(artist,true) && poses(artist,false) && sizes(artist);
 #endif
             else ok=previous(artist);

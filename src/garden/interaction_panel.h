@@ -11,8 +11,9 @@
 
 namespace garden::interaction {
 constexpr int width=268,height=308;
-enum Page:UINT { Main=3000,Daily,Personality,Special,Closet,Add,Study,Settings,Meal,Data,Updates,Close,News,Changes,Restart };
-constexpr int newsHeight=116;
+enum Page:UINT { Main=3000,Daily,Personality,Special,Closet,Add,Study,Settings,Meal,Data,Updates,Playroom,Stage,Close,News,Changes,Restart,Chat };
+constexpr int newsHeight=116,chatHeight=124;
+constexpr int pageHeight(UINT page){return page==Chat?chatHeight:page==News?newsHeight:height;}
 inline UINT parentPage(UINT page){
     if(page==Main || page==News)return Close;
     if(page==Changes)return Data;
@@ -50,7 +51,7 @@ struct Layout {
 
 // The costume icon groups already contain a 64px PNG. Decode only those shown.
 class Faces {
-    std::array<std::unique_ptr<Gdiplus::Bitmap>,costumeCount> cache;
+    std::array<std::unique_ptr<Gdiplus::Bitmap>,characterCount> cache;
 public:
     Gdiplus::Bitmap* get(int slot,int group){
         if(slot<0 || slot>=int(cache.size()))return nullptr;
@@ -119,7 +120,7 @@ class Art {
         g.Restore(saved);
     }
     void sprite(int x,int y,int index,int unit,bool disabled=false){
-        // Chat, berry, alarm clock, journal, flower, dress, heart, loaf.
+        // Chat, berry, alarm clock, journal, flower, dress, heart, loaf, striped ball, theatre.
         static constexpr const char* rows[][12]={
             {"............","..########..",".#wwwwwwww#.","#wwwwwwwwww#","#wggwggwggw#","#wggwggwggw#","#wwwwwwwwww#",".#gggggggg#.","..##gg####..","...#g#......","...##.......","............"},
             {".....##.....","..##.#g#.##.","..#ggggggg#.","..##gggg##..",".#pp#gg#rr#.","#pwwr##rrrd#","#pwyrrryrrd#","#rrryrrryrd#",".#yrrryrrd#.","..#rryrrd#..","...#rrrd#...","....####...."},
@@ -128,7 +129,9 @@ class Art {
             {"....###.....","...#pwp#....","..##ppp##...",".#ppyyypw#..",".#wpyyypw#..","..##ppp##...","...#pwp#.##.","....###.#g#.",".###.#ggg#..",".#ggg#g##...","..####g#....",".....##....."},
             {"..###..###..",".#pp####pp#.","#pwppeepwpp#","#pppppppppp#",".##ppwwpp##.","...#pppp#...","...#yyyy#...","..#ppeepp#..","..#peppep#..",".#ppeppepp#.","#ppeppppepp#",".##########."},
             {"............","..###..###..",".#ppp##ppp#.","#pwwprrrrrr#","#pwrrrrrrrr#","#prrrrrrrrd#",".#rrrrrrrd#.","..#rrrrrd#..","...#rrrd#...","....#rd#....",".....##.....","............"},
-            {"............","............","....######..","..##ywywyw#.",".#ywywywyyy#","#ywywywyyyy#","#yyyyyyyyyo#","#yyyyyyyyoo#",".#ooooooo##.","..#######...","............","............"}
+            {"............","............","....######..","..##ywywyw#.",".#ywywywyyy#","#ywywywyyyy#","#yyyyyyyyyo#","#yyyyyyyyoo#",".#ooooooo##.","..#######...","............","............"},
+            {"....####....","..##wwbb##..",".#bwwwbbbb#.",".#bwbbbbyy#.","#gbbbbyyyyw#","#gbbyyyywwg#","#gyyyywwggg#","#yyywwggggg#",".#wwgggggg#.",".#ggggggbb#.","..##bbbb##..","....####...."},
+            {"############","#ryryyyryyr#","############","#prr#..#rrp#","#rr#....#rr#","#rd#.yy.#dr#","#y#..yy..#y#","#rd#....#dr#","#rr#....#rr#","#prr#..#rrp#","############","#yyyyyyyyyy#"}
         };
         for(int j=0;j<12;++j)for(int i=0;i<12;++i){
             char v=rows[index][j][i];
@@ -159,10 +162,20 @@ public:
             if(auto f=face(i))g.DrawImage(f,Gdiplus::Rect(x,y,n,n));
             else sprite(x+n/2-12,y+n/2-12,4,2);
         };
-        int extent=page.page==News?newsHeight-8:height;
+        int extent=pageHeight(page.page)-(page.page==News?8:0);
         cut(0,0,width,extent,8,ink);
         cut(2,2,width-4,extent-4,6,paper);
-        if(page.page==News){
+        if(page.page==Chat){
+            cut(2,2,width-4,32,6,sage);box(2,22,width-4,12,sage);
+            portrait(page.avatar,82,3,29);
+            text(110,5,74,24,page.heading,ink);
+            Gdiplus::Font voice(L"Microsoft YaHei UI",14,0,Gdiplus::UnitPixel);
+            Gdiplus::StringFormat f;
+            f.SetAlignment(Gdiplus::StringAlignmentCenter);
+            f.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+            Gdiplus::SolidBrush brush(ink);
+            g.DrawString(page.summary.c_str(),-1,&voice,Gdiplus::RectF(8.f,34.f,252.f,48.f),&f,&brush);
+        }else if(page.page==News){
             for(int j=0;j<4;++j)box(width/2-8+j*2,extent+j*2,16-j*4,2,ink);
             cut(13,11,44,44,6,sage);
             portrait(page.avatar,13,11,44);
@@ -173,6 +186,11 @@ public:
                 text(187,11,67,20,page.version,ink,-1);
             }
             text(64,34,194,22,page.summary,muted,-1,0);
+        }else if(page.page==Main && page.avatar==leoIndex){
+            cut(14,13,72,72,8,0xffefe4c8);
+            portrait(page.avatar,14,13,72);
+            text(100,21,126,26,page.heading,ink,1,0);
+            text(100,49,145,22,page.summary,muted,0,0);
         }else if(page.page==Main){
             cut(14,13,54,54,8,0xffdcead0);
             portrait(page.avatar,14,13,54);
@@ -185,11 +203,13 @@ public:
             text(149,52,106,19,page.focusTime,ink,-1,0);
             if(bloom)sprite(56,50,4,2);
             gauge(74,page.xp,true);gauge(96,page.satiety,false);
-            cut(2,263,264,43,6,sage);box(2,263,264,18,sage);box(2,263,264,1,line);
-            for(size_t i=1;i+1<std::size(footerEdges);++i)box(footerEdges[i],278,1,14,0xffc1d5b8);
         }else{
             text(42,11,184,28,page.heading,ink,1);
             box(14,47,240,1,line);
+        }
+        if(page.page==Main){
+            cut(2,263,264,43,6,sage);box(2,263,264,18,sage);box(2,263,264,1,line);
+            for(size_t i=1;i+1<std::size(footerEdges);++i)box(footerEdges[i],278,1,14,0xffc1d5b8);
         }
         if(page.page==Updates || page.page==Changes || page.page==Restart){
             bool compact=page.page==Updates;
@@ -252,7 +272,7 @@ public:
             if(b.kind==Kind::Start){
                 text(x,y,w,h-1,L"陪我专注 "+std::to_wstring(page.minutes)+L" 分钟",fg);
             }else if(b.kind==Kind::Key){
-                sprite(x+16,y+8,b.art,2,!b.enabled);
+                sprite(x+15,y+(h-24)/2,b.art,2,!b.enabled);
                 text(x+40,y,w-46,h-1,b.label,fg);
                 if(b.dot)cut(x+w-12,y+5,7,7,2,rose);
             }else if(b.kind==Kind::Portrait){

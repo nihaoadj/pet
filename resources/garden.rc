@@ -19,6 +19,8 @@
 114 RCDATA "resources/garden/chuqing.png"
 117 ICON "build/garden-tulip.ico"
 118 RCDATA "resources/garden/tulip.png"
+119 ICON "build/garden-leo.ico"
+120 RCDATA "resources/garden/leo.png"
 1 RT_MANIFEST "resources/garden.manifest"
 1 VERSIONINFO
 FILEVERSION GARDEN_VERSION

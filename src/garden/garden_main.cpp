@@ -1,5 +1,7 @@
 #include "window.h"
 #include "feeding_window.h"
+#include "play_window.h"
+#include "family_window.h"
 #include "../preferences.h"
 #include "../desktop.h"
 #include "startup.h"
@@ -11,6 +13,7 @@
 #include "study_panel.h"
 #include "interaction_window.h"
 #include "touch_lines.h"
+#include "dialogue.h"
 #include <thread>
 #include <commdlg.h>
 #include <shellapi.h>
@@ -26,23 +29,27 @@ constexpr UINT rosterWarning=WM_APP+4;
 // animation or settings cross thread boundaries.
 constexpr UINT joined=WM_APP+10,finished=WM_APP+11,addRole=WM_APP+12,exitAll=WM_APP+13;
 constexpr UINT_PTR relocate=1,persist=2;
-constexpr int defaultSize=168; // logical pixels before per-monitor DPI scaling
 enum Command:UINT {
     Talk=1,Nap,Roam,Pin,Pass,Home,Hide,Quit,Import,Original,
     Classic,Idol,Nymph,Kitty,Wilis,Chuqing,Tulip,
-    AddClassic,AddIdol,AddNymph,AddKitty,AddWilis,AddChuqing,AddTulip,
+    AddClassic,AddIdol,AddNymph,AddKitty,AddWilis,AddChuqing,AddTulip,AddLeo,
     ReplayEntry,PlayBreeze,PlayChase,
     Feed,Diary,Focus,Care,Social,StopMeal,FocusPause,FocusExtend,FocusCustom,FocusRest,FocusAntics,
     Focus15,Focus25,Focus45,Focus60,FocusJobs,PlayIdolBloom,PlaySwing,PlayWard,
     AutoStart,RemoveRole,ExportSave,ImportSave,RecoverSave,OpenFolder,
     CheckUpdate,GetUpdate,InstallUpdate,Automatic,RemindOnly,ManualCheck,ToggleReminder,
+    FirstReply,SecondReply,KeepTalking,
+    TossBall,GuessHand,CatchPetals,DrawFriend,GiveFlower,FollowButterfly,
+    LeoNod,LeoWalk,LeoIdle,FamilyHug,
     Move=100,Zoom=1000,Alpha=2000
 };
 constexpr int appIcon=101;
-constexpr int roleIcons[]{appIcon,103,104,109,111,113,117};
+constexpr int roleIcons[]{appIcon,103,104,109,111,113,117,119};
 static_assert(roleIcons[costumeIndex(int(Costume::Classic))]==appIcon);
-static_assert(std::size(roleIcons)==costumeCount);
+static_assert(std::size(roleIcons)==characterCount && AddLeo-AddClassic==leoIndex);
 static_assert(Tulip-Classic==costumeCount-1 && AddTulip-AddClassic==Tulip-Classic);
+constexpr Choice leoChoices[]{{Scene::Nod,L"低头看看"},{Scene::Walk,L"散步"},{Scene::Idle,L"恢复待机"}};
+static_assert(LeoIdle-LeoNod+1==std::size(leoChoices) && FamilyHug<Move);
 #include "interaction_pages.inl"
 
 class App:private FrameClock {
@@ -80,12 +87,12 @@ class App:private FrameClock {
         KillTimer(hwnd,persist);
         if(!prefs.save(pet) && !warned) {
             warned=true;
-            MessageBoxW(hwnd,L"无法保存园丁的本地设置。",title,MB_ICONWARNING);
+            MessageBoxW(hwnd,L"无法保存角色的本地设置。",title,MB_ICONWARNING);
         }
     }
     void place(bool home=false) {
         int old=size;
-        size=MulDiv(defaultSize*prefs.zoom,GetDpiForWindow(hwnd),9600);
+        size=roleSize(prefs.costume,prefs.zoom,GetDpiForWindow(hwnd));
         HMONITOR monitor;
         if(home) {
             monitor=MonitorFromPoint({0,0},MONITOR_DEFAULTTOPRIMARY);
@@ -106,12 +113,15 @@ class App:private FrameClock {
             endGreeting();
         if(visitor && (!news.visible() || !visitor->tick(dt,area,BYTE(prefs.opacity*255/100))))endGreeting();
         report();
-        if(quick.visible() && (panelScene!=garden.scene ||
+        if(quick.current()!=interaction::Chat && quick.visible() && (panelScene!=garden.scene ||
+            (hasHugButton(quick.current()) && panelHugReady!=familyReady()) ||
             (quick.current()==interaction::Main && hasFocus() && !shared->session.rest &&
              panelFocusMinutes!=shared->focusedMinutes(companion::awakeTime()))))syncQuick();
         bool force=dt==0;
         int desired=down?Pet::motionFps:garden.rate();
         if(reaction.active() && !dragged)desired=reaction.continuous()?60:120;
+        if(playing() || settling>0)desired=60;
+        if(inHug())desired=hug && !actStage?hug->rate():0;
         if(visitor)desired=std::max(visitor->rate(),desired);
         // Keep a whole number of display intervals per rendered pose.
         // E.g. on a 165 Hz monitor animate at 82.5 Hz with no timer drift.
@@ -127,17 +137,21 @@ class App:private FrameClock {
             deadline=fps ? lastTick+double(divider)/fps : 0;
             reuse=0;
         }
-        if(hidden||modal || !ready)return;
+        if(hidden||modal || !ready || inHug())return;
         auto f=garden.frame();
         f.live=true;
-        if(reaction.active() && f.scene==Scene::Idle)f.reaction=reaction.sample(secondsNow());
+        if(reaction.active() && f.scene==Scene::Idle){
+            f.reaction=reaction.sample(secondsNow());
+            f.guided=guide.step;
+        }
         double x=pet.x,y=pet.y-std::min(f.lift()*size,double(std::max(0,pet.y-area.top)));
+        applyPlay(f,x,y);
         POINT pos{LONG(std::round(x)),LONG(std::round(y))};
         BYTE opacity=BYTE(prefs.opacity*255/100);
         speech.follow(dt,pos,size,area,opacity);
         // Publish translations at the start of every high-refresh tick.
         // Waiting for the new pose on alternate ticks introduces judder.
-        const int skip=touch::skipPoses(fps,(down && !reaction.active()) ||
+        const int skip=playing() || settling>0?0:touch::skipPoses(fps,(down && !reaction.active()) ||
                                         garden.flying() || garden.scene==Scene::Jump);
         if(!force && garden.scene==painted && skip) {
             SetWindowPos(hwnd,nullptr,pos.x,pos.y,0,0,SWP_NOACTIVATE|SWP_NOSIZE|SWP_NOZORDER);
@@ -145,7 +159,7 @@ class App:private FrameClock {
         }
         if(!surface.draw(hwnd,size,pos,f,float(x-pos.x),float(y-pos.y),opacity)) {
             PostMessageW(hwnd,WM_CLOSE,0,0);
-        }
+        }else if(playing())presentedPlay(pos,opacity);
         snacks.follow(hwnd,garden,size);
         if(badge.visible())badge.follow(pos.x+size/2,clockBottom());
         painted=garden.scene;
@@ -157,6 +171,10 @@ class App:private FrameClock {
         SetWindowLongPtrW(hwnd,GWL_EXSTYLE,pass?ex|WS_EX_TRANSPARENT:ex&~LONG_PTR(WS_EX_TRANSPARENT));
     }
     void show(bool visible) {
+        if(inHug()){
+            hidden=!visible && trayReady;
+            stopAct();
+        }
         snacks.cancel(garden);
         endGreeting();
         quick.close();
@@ -172,30 +190,28 @@ class App:private FrameClock {
         if(!trayReady) {clickThrough(false);show(true);}
     }
     void identify() {
-        const wchar_t* label=surface.artist.custom()?L"自定义立绘":
-            roleNames[costumeIndex(prefs.costume)];
+        const int index=characterIndex(prefs.costume);
+        const wchar_t* label=surface.artist.custom()?L"自定义立绘":characterName(index);
         auto name=std::wstring(title)+L" · "+label+L" · "+std::to_wstring(slot+1);
         SetWindowTextW(hwnd,name.c_str());
-        tray.hIcon=LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(roleIcons[costumeIndex(prefs.costume)]));
+        tray.hIcon=LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(roleIcons[index]));
         wcscpy_s(tray.szTip,name.c_str());
         wcscat_s(tray.szTip,L" · ");
-        wcscat_s(tray.szTip,garden.temperament());
+        wcscat_s(tray.szTip,garden.isLeo()?L"里奥·贝克":garden.temperament());
         wcscat_s(tray.szTip,L"  |  右键管理角色");
         if(trayReady)Shell_NotifyIconW(NIM_MODIFY,&tray);
     }
-    void talk() {
-        if(hidden)show(true);
-        interrupt();
-        garden.play(garden.status==Status::Working?Scene::Read:Scene::Wave);
-        rememberOrTalk();
-    }
     void begin(bool dbl) {
-        if(modal||down||pass||hidden)return;
+        if(modal||down||round.captured()||pass||hidden)return;
         quick.close();
         snacks.cancel(garden);
-        down=true;dragged=false;twice=dbl;
         press=cursor();
-        armTouch();
+        if(playing() && act.started && round.press(pointer(press),secondsNow())){
+            SetCapture(hwnd);refresh();return;
+        }
+        down=true;dragged=false;twice=dbl;bodyPress=playing();
+        if(bodyPress){clearTouch();touchLocked=false;}
+        else if(!garden.isLeo())armTouch();
         drag.begin(press.x,press.y,secondsNow());
         RECT rect{};GetWindowRect(hwnd,&rect);origin={rect.left,rect.top};
         SetCapture(hwnd);
@@ -230,6 +246,8 @@ class App:private FrameClock {
             if(!cancel && twice)garden.toggleRest();
             cancel=true;
         }
+        if(bodyPress && !dragged)cancel=true;
+        bodyPress=false;
         if(!cancel)previewTouch();
         if(finishTouch(cancel))cancel=true;
         const bool chooseStudy=!cancel && !dragged && reading();
@@ -242,8 +260,13 @@ class App:private FrameClock {
         }
         else if(chooseStudy)chooseLesson();
         else if(!cancel) {
-            if(twice){speech.hide();garden.play(Scene::Jump);}
-            else talk();
+            if(garden.isLeo()){
+                if(!garden.occupied())garden.play(Scene::Nod);
+            }else if(twice){speech.hide();garden.play(Scene::Jump);}
+            else if(!garden.occupied()){
+                if(garden.scene==Scene::Idle)garden.play(Scene::Wave);
+                speech.say(hwnd,garden.say());
+            }
         }
         dragged=false;lastTick=secondsNow();
         refresh();
@@ -258,11 +281,20 @@ class App:private FrameClock {
         lastTick=std::max(scheduled,lastTick);
         POINT pt=cursor();
         bool flying=garden.flying();
-        snacks.poll(garden,pt,size,dt);
-        garden.blueFlowers=entryScene()==Scene::WilisBloom;
-        garden.nymph=entryScene()==Scene::NymphEntry;
-        garden.chuqing=entryScene()==Scene::ChuqingEntry;
-        accompany(dt,pt);
+        if(act.mode==play::Mode::Hug){
+            advanceHug(dt);
+        }else if(garden.isLeo()){
+            const bool roam=pet.roam;
+            if(quick.visible())pet.roam=false;
+            if(!down || dragged)garden.tick(dt,area,size,(pt.x-pet.x-size*.5)/size,(pt.y-pet.y-size*.5)/size);
+            pet.roam=roam;
+        }else{
+            snacks.poll(garden,pt,size,dt);
+            garden.blueFlowers=entryScene()==Scene::WilisBloom;
+            garden.nymph=entryScene()==Scene::NymphEntry;
+            garden.chuqing=entryScene()==Scene::ChuqingEntry;
+            accompany(dt,pt);
+        }
         if(flying&&!garden.flying())SetTimer(hwnd,persist,650,nullptr);
         refresh(dt);
     }
@@ -303,10 +335,25 @@ class App:private FrameClock {
         return entryScene()!=Scene::Idle;
     }
     void command(UINT id,startup::State login) {
+        if(garden.isLeo()){
+            if(id>=LeoNod && id<=LeoIdle){
+                garden.perform(leoChoices[id-LeoNod].scene,area,size);
+                if(hidden)show(true);
+                return;
+            }
+            if(!(id>=AddClassic && id<=AddLeo) && id!=Roam && id!=Pin && id!=Pass && id!=Home &&
+               id!=Hide && id!=Quit && id!=RemoveRole && id!=AutoStart && id<Zoom)return;
+        }
+        if(playing() && id && id!=Care && id!=Social)stopAct();
         if(garden.asleep() && (id==Talk || id==Feed || id==ReplayEntry || id==PlayIdolBloom ||
            id==PlayBreeze || id==PlayChase || id==PlaySwing || id==PlayWard ||
            (id>=Move && id<Zoom)))return;
-        if(companyCommand(id))return;
+        if(id==Talk){
+            if(hidden)show(true);
+            chat(false);
+            return;
+        }
+        if(!garden.isLeo() && companyCommand(id))return;
         if(id==Feed) {
             if(!hidden && !pass && !surface.artist.custom())
                 snacks.open(hwnd,garden,area,size);
@@ -316,8 +363,8 @@ class App:private FrameClock {
             PostThreadMessageW(coordinator,exitAll,0,0);
             return;
         }
-        if(id>=AddClassic && id<=AddTulip) {
-            PostThreadMessageW(coordinator,addRole,MAKEWPARAM(int(costumes[id-AddClassic]),prefs.zoom),
+        if(id>=AddClassic && id<=AddLeo) {
+            PostThreadMessageW(coordinator,addRole,MAKEWPARAM(int(characterAt(id-AddClassic)),prefs.zoom),
                                reinterpret_cast<LPARAM>(hwnd));
             return;
         }
@@ -325,7 +372,6 @@ class App:private FrameClock {
             removed=true;DestroyWindow(hwnd);return;
         }
         if(id==Hide){show(hidden);return;}
-        if(id==Talk)talk();
         if(id==Nap){speech.hide();garden.toggleRest();}
         if(id==Roam) {
             pet.roam=!pet.roam;
@@ -390,6 +436,7 @@ class App:private FrameClock {
     }
     void menu() {
         if(modal||down)return;
+        if(playing())stopAct();
         endGreeting();
         quick.close();
         if(garden.scene==Scene::Offer){snacks.cancel(garden);refresh();return;}
@@ -414,9 +461,14 @@ class App:private FrameClock {
             }
             AppendMenuW(root,MF_POPUP,reinterpret_cast<UINT_PTR>(list),label);
         };
-        item(Talk,L"和艾玛说话",false,!garden.asleep());
-        item(Feed,L"投喂…",false,shared && onDesk() && !garden.asleep() && !reading() && (plate.id || garden.canFeed()));
-        companyMenu(root);
+        if(garden.isLeo()){
+            for(unsigned i=0;i<std::size(leoChoices);++i)
+                item(LeoNod+i,leoChoices[i].label,garden.scene==leoChoices[i].scene);
+        }else{
+            item(Talk,L"和艾玛说话",false,!garden.asleep());
+            item(Feed,L"投喂…",false,shared && onDesk() && !garden.asleep() && !reading() && (plate.id || garden.canFeed()));
+            companyMenu(root);
+        }
         // A second window may be visible before its first settings
         // write completes. Count real windows, including hidden pets.
         unsigned count=0;
@@ -427,40 +479,42 @@ class App:private FrameClock {
             if(pid==GetCurrentProcessId())++count;
         }
         HMENU roles=CreatePopupMenu();
-        for(unsigned i=0;i<std::size(roleNames);++i)
-            AppendMenuW(roles,MF_STRING,AddClassic+i,roleNames[i]);
+        for(int i=0;i<characterCount;++i)
+            AppendMenuW(roles,MF_STRING,AddClassic+i,characterName(i));
         bool full=count>=Roster::capacity;
         AppendMenuW(root,MF_POPUP|(full?MF_GRAYED:0),reinterpret_cast<UINT_PTR>(roles),
                     full?L"添加角色（已满）":L"添加角色");
-        HMENU wardrobe=CreatePopupMenu();
-        for(int i=costumeCount-1;i>=0;--i)
-            AppendMenuW(wardrobe,MF_STRING,Classic+i,roleNames[i]);
-        CheckMenuRadioItem(wardrobe,Classic,Tulip,Classic+costumeIndex(prefs.costume),MF_BYCOMMAND);
-        AppendMenuW(root,MF_POPUP|(surface.artist.custom()?MF_GRAYED:0),
-                    reinterpret_cast<UINT_PTR>(wardrobe),L"皮肤");
-        auto special=[&](UINT id,const wchar_t* action,Scene scene){
-            auto label=std::wstring(roleNames[costumeIndex(prefs.costume)])+L" · "+action;
-            item(id,label.c_str(),garden.scene==scene);
-        };
-        if(!garden.asleep() && entryScene()==Scene::IdolEntry) {
-            special(ReplayEntry,L"星光开场",Scene::IdolEntry);
-            special(PlayIdolBloom,L"荆棘花绽",Scene::IdolBloom);
-        } else if(!garden.asleep() && entryScene()==Scene::NymphEntry) {
-            special(ReplayEntry,L"踏花迎夏",Scene::NymphEntry);
-            special(PlaySwing,L"花藤秋千",Scene::NymphSwing);
-            special(PlayWard,L"花灵守护",Scene::NymphWard);
-        } else if(!garden.asleep() && entryScene()==Scene::TulipEntry) {
-            special(ReplayEntry,L"采露献花",Scene::TulipEntry);
-        } else if(!garden.asleep() && entryScene()==Scene::ChuqingEntry) {
-            special(ReplayEntry,L"伞下飞花",Scene::ChuqingEntry);
-            special(PlayBreeze,L"扶帽回眸",Scene::ChuqingBreeze);
-            special(PlayChase,L"追风拾帽",Scene::ChuqingChase);
-        } else if(!garden.asleep() && entryScene()==Scene::WilisBloom) {
-            special(ReplayEntry,L"蓝花之舞",Scene::WilisBloom);
-        } else if(!garden.asleep() && hasEntry())item(ReplayEntry,L"重播专属出场");
-        choicesMenu(L"个性动作",0,personalityCount);
-        choicesMenu(L"日常动作",personalityCount,int(std::size(choices)));
-        item(Nap,garden.asleep()?L"叫醒":L"休息");
+        if(!garden.isLeo()){
+            HMENU wardrobe=CreatePopupMenu();
+            for(int i=costumeCount-1;i>=0;--i)
+                AppendMenuW(wardrobe,MF_STRING,Classic+i,roleNames[i]);
+            CheckMenuRadioItem(wardrobe,Classic,Tulip,Classic+costumeIndex(prefs.costume),MF_BYCOMMAND);
+            AppendMenuW(root,MF_POPUP|(surface.artist.custom()?MF_GRAYED:0),
+                        reinterpret_cast<UINT_PTR>(wardrobe),L"皮肤");
+            auto special=[&](UINT id,const wchar_t* action,Scene scene){
+                auto label=std::wstring(roleNames[costumeIndex(prefs.costume)])+L" · "+action;
+                item(id,label.c_str(),garden.scene==scene);
+            };
+            if(!garden.asleep() && entryScene()==Scene::IdolEntry) {
+                special(ReplayEntry,L"星光开场",Scene::IdolEntry);
+                special(PlayIdolBloom,L"荆棘花绽",Scene::IdolBloom);
+            } else if(!garden.asleep() && entryScene()==Scene::NymphEntry) {
+                special(ReplayEntry,L"踏花迎夏",Scene::NymphEntry);
+                special(PlaySwing,L"花藤秋千",Scene::NymphSwing);
+                special(PlayWard,L"花灵守护",Scene::NymphWard);
+            } else if(!garden.asleep() && entryScene()==Scene::TulipEntry) {
+                special(ReplayEntry,L"采露献花",Scene::TulipEntry);
+            } else if(!garden.asleep() && entryScene()==Scene::ChuqingEntry) {
+                special(ReplayEntry,L"伞下飞花",Scene::ChuqingEntry);
+                special(PlayBreeze,L"扶帽回眸",Scene::ChuqingBreeze);
+                special(PlayChase,L"追风拾帽",Scene::ChuqingChase);
+            } else if(!garden.asleep() && entryScene()==Scene::WilisBloom) {
+                special(ReplayEntry,L"蓝花之舞",Scene::WilisBloom);
+            } else if(!garden.asleep() && hasEntry())item(ReplayEntry,L"重播专属出场");
+            choicesMenu(L"个性动作",0,personalityCount);
+            choicesMenu(L"日常动作",personalityCount,int(std::size(choices)));
+            item(Nap,garden.asleep()?L"叫醒":L"休息");
+        }
         line();
         auto login=startup::Entry::current().state();
         bool elsewhere=login==startup::State::OtherPath;
@@ -472,12 +526,12 @@ class App:private FrameClock {
         options(L"大小",Zoom,prefs.zoom,{50,75,100,125,150,200});
         options(L"不透明度",Alpha,prefs.opacity,{40,60,80,100});
         line();
-        item(Import,L"导入静态 PNG…");
+        if(!garden.isLeo())item(Import,L"导入静态 PNG…");
         if(surface.artist.custom())item(Original,L"恢复园丁模型");
         item(Home,L"回到主屏右下角");
-        item(Hide,hidden?L"显示园丁":L"隐藏",false,trayReady);
+        item(Hide,hidden?(garden.isLeo()?L"显示厂长":L"显示园丁"):L"隐藏",false,trayReady);
         if(count>1)item(RemoveRole,L"收起此角色");
-        item(Quit,count>1?L"全部退出":L"退出园丁");
+        item(Quit,count>1?L"全部退出":garden.isLeo()?L"退出厂长":L"退出园丁");
         POINT pt=cursor();SetForegroundWindow(hwnd);
         UINT choice=TrackPopupMenu(root,TPM_RETURNCMD|TPM_RIGHTBUTTON|TPM_NONOTIFY,pt.x,pt.y,0,hwnd,nullptr);
         DestroyMenu(root);
@@ -490,7 +544,20 @@ class App:private FrameClock {
     LRESULT handle(UINT msg,WPARAM w,LPARAM l) {
         if(msg==taskbar && ready){addTray();return 0;}
         switch(msg){
+        case play::Overlay::catchEvent:
+            if(playing() && act.started && !actStage && !pass && !hidden &&
+               round.catchAt(pointer({LONG(w),LONG(l)})))refresh();
+            return 0;
         case companion::delivered:receiveCompany();return 0;
+        case companion::Journal::backToMenu:
+            if(ready && shared && !journal.visible()){
+                finishDiary(false);
+                if(chatting())respond(interaction::Main);
+                else if(quick.visible())quick.update(quickPage(interaction::Main));
+                else interactionMenu();
+                refresh();
+            }
+            return 0;
         case updates::changed:
             if(ready && updateChannel){
                 if(news.visible() && !updateChannel->view().remind)endGreeting();
@@ -499,6 +566,7 @@ class App:private FrameClock {
             return 0;
         case updates::offer:showNews();return 0;
         case study::input:
+            if(garden.isLeo())return 0;
             if(w==study::ChooseTime){if(!hasFocus())interactionMenu(interaction::Study);return 0;}
             if(ready && shared && shared->session.id==uint64_t(l))studyInput(UINT(w));
             return 0;
@@ -516,31 +584,42 @@ class App:private FrameClock {
                 place();refresh();
             }
             return 0;
+        case WM_POWERBROADCAST:
+            if(w==PBT_APMSUSPEND && playing()){stopAct();settling=0;refresh();}
+            return TRUE;
         case WM_DPICHANGED:case WM_SETTINGCHANGE:case WM_DISPLAYCHANGE:
+            if(playing()){stopAct();settling=0;}
             endGreeting();
             quick.close();
             if(ready)SetTimer(hwnd,relocate,180,nullptr);
             return 0;
         case WM_LBUTTONDOWN:case WM_LBUTTONDBLCLK:begin(msg==WM_LBUTTONDBLCLK);return 0;
         case WM_MOUSEMOVE:
-            if(down)move();
-            else if(!tracking&&!pass) {
+            if(round.captured())round.move(pointer(cursor()),secondsNow());
+            else if(down)move();
+            else if(!garden.isLeo() && !playing() && !tracking&&!pass) {
                 TRACKMOUSEEVENT event{sizeof(event),TME_LEAVE|TME_HOVER,hwnd,630};
                 tracking=TrackMouseEvent(&event)!=FALSE;
             }
             return 0;
         case WM_MOUSELEAVE:tracking=false;return 0;
         case WM_MOUSEHOVER:
-            if(!down&&!modal&&!hidden&&!pass&&!reaction.active()&&garden.scene==Scene::Idle) {
+            if(!garden.isLeo()&&!playing()&&!down&&!modal&&!hidden&&!pass&&!reaction.active()&&garden.scene==Scene::Idle) {
                 garden.play(Scene::Nod);refresh();
             }
             return 0;
-        case WM_LBUTTONUP:end(false);return 0;
+        case WM_LBUTTONUP:
+            if(round.captured()){playUp();return 0;}
+            end(false);return 0;
         case WM_CANCELMODE:
+            if(playing())stopAct();
             snacks.cancel(garden);
             end(true);return 0;
-        case WM_CAPTURECHANGED:end(true);return 0;
+        case WM_CAPTURECHANGED:
+            if(round.captured())stopAct();
+            end(true);return 0;
         case WM_RBUTTONUP:
+            if(playing()){end(true);stopAct();refresh();}
             replies.cancel();
             interactionMenu();
             return 0;
@@ -555,7 +634,7 @@ class App:private FrameClock {
                         title,MB_ICONWARNING);
             return 0;
         case signal:
-            if(w<=WPARAM(Status::Done)){
+            if(!garden.isLeo() && w<=WPARAM(Status::Done)){
                 external=Status(w);
                 externalUntil=secondsNow()+(external==Status::Working?1800:external==Status::Done?5:0);
                 if(quiet){report();return 0;}
@@ -578,6 +657,7 @@ class App:private FrameClock {
                 ready=false;fps=0;prefs.save(pet);
                 Shell_NotifyIconW(NIM_DELETE,&tray);
             }
+            if(playing())stopAct();
             PostQuitMessage(0);return 0;
         }
         return DefWindowProcW(hwnd,msg,w,l);
@@ -612,8 +692,9 @@ public:
         coordinator=owner;
         prefs=std::move(settings);
         surface.artist.pixelStyle(true);
-        const auto skin=costumeFrom(prefs.costume);
+        const auto skin=characterFrom(prefs.costume);
         prefs.costume=int(skin);
+        if(skin==Costume::Leo){garden.useLeo();prefs.usePortrait=false;}
         surface.artist.costume(skin);
         if(prefs.usePortrait && !prefs.directory.empty() &&
            GetFileAttributesW(skinPath().c_str())!=INVALID_FILE_ATTRIBUTES)
@@ -624,7 +705,7 @@ public:
         if(!CreateWindowExW(ex,windowClass,title,WS_POPUP,
             prefs.x,prefs.y,size,size,nullptr,nullptr,instance,this))return 1;
         pet.x=prefs.x;pet.y=prefs.y;
-        size=MulDiv(defaultSize*prefs.zoom,GetDpiForWindow(hwnd),9600);
+        size=roleSize(prefs.costume,prefs.zoom,GetDpiForWindow(hwnd));
         place(!prefs.pinned);
         if(!prefs.pinned) {
             pet.x=area.left+100;
@@ -702,7 +783,8 @@ class Desktop {
             if(!GetWindowRect(source,&origin))return;
             auto monitor=MonitorFromWindow(source,MONITOR_DEFAULTTONEAREST);
             settings.zoom=std::clamp(int(HIWORD(options)),50,200);
-            int size=MulDiv(defaultSize*settings.zoom,GetDpiForWindow(source),9600);
+            settings.costume=LOWORD(options);
+            int size=roleSize(settings.costume,settings.zoom,GetDpiForWindow(source));
             std::array<RECT,Roster::capacity> occupied{};
             for(unsigned i=0;i<roles.size();++i) {
                 HWND h=roles[i].window;
@@ -710,7 +792,6 @@ class Desktop {
             }
             auto pos=Roster::beside(origin,workArea(monitor),size,occupied);
             settings.x=pos.x;settings.y=pos.y;settings.pinned=true;
-            settings.costume=LOWORD(options);
             settings.usePortrait=false;
         }
         DWORD owner=GetCurrentThreadId();

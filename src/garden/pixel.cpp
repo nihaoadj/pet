@@ -41,7 +41,7 @@ void PixelArt::begin(int width) {
     int factor=(320+displaySize-1)/displaySize;
     // Preserve inlaid hearts, pearl rims and the woven hat in large
     // previews. The desktop-size grid and its allocation stay unchanged.
-    int limit=skin==Costume::Tulip?1800:
+    int limit=skin==Costume::Leo?1008:skin==Costume::Tulip?1800:
               skin==Costume::Wilis || skin==Costume::Chuqing?1200:skin==Costume::Kitty?816:672;
     grid=std::min(limit,displaySize*factor);
     source.resize(grid*grid);
@@ -109,7 +109,7 @@ void PixelArt::finish() {
             }
         }
         if(p==Face || p==Jaw || p==Neck || p==Grip || p==Furniture ||
-           ((skin==Costume::Classic || skin==Costume::Kitty || skin==Costume::Wilis || skin==Costume::Chuqing || skin==Costume::Tulip) && p!=Effect)){
+           ((skin==Costume::Classic || skin==Costume::Kitty || skin==Costume::Wilis || skin==Costume::Chuqing || skin==Costume::Tulip || skin==Costume::Leo) && p!=Effect)){
             result[i]=c|0xff000000;
             continue;
         }

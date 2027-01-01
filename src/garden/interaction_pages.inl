@@ -6,10 +6,15 @@ struct Info {
     uint64_t focusMinutes=0;
     bool custom=false,roam=false,top=false,tray=true,unread=false;
     bool feeding=false,canFeed=false,focus=false,paused=false,rest=false,reading=false;
+    std::wstring partner,playReason;
+    std::wstring familyPartner;
+    bool familyBusy=false;
     bool readable=false,extend=false,interacting=false;
     Scene entry=Scene::Idle,scene=Scene::Idle;
 };
 inline Layout layout(UINT page,const Info& info,const companion::State& s){
+    const bool leo=info.skin==leoIndex;
+    if(leo && page!=Add && page!=Settings && page!=Updates && page!=Restart)page=Main;
     Layout out;out.page=page;
     using std::to_wstring;
     auto button=[&](UINT id,std::wstring label,int x,int y,int w,int h,Kind kind=Kind::Button,
@@ -19,8 +24,22 @@ inline Layout layout(UINT page,const Info& info,const companion::State& s){
     auto row=[&](UINT id,std::wstring label,int y,bool enabled=true,bool chosen=false){
         button(id,std::move(label),14,y,240,36,Kind::Button,-1,enabled,chosen);
     };
+    auto hug=[&](int y){
+        const bool can=!info.custom && !info.focus && !info.familyBusy && !info.familyPartner.empty();
+        std::wstring label=L"家人的拥抱";
+        if(can)label+=L"  ·  "+info.familyPartner;
+        else if(leo)label+=info.focus?L"  ·  专注中":info.familyBusy?L"  ·  稍后再试":L"  ·  需同屏空闲园丁";
+        row(FamilyHug,std::move(label),y,can);
+    };
     bool sleeping=info.scene==Scene::Sleep;
-    if(page==Main){
+    if(page==Main && leo){
+        out.heading=characterName(leoIndex);
+        out.avatar=leoIndex;
+        out.summary=L"里奥·贝克";
+        for(int i=0;i<int(std::size(leoChoices));++i)
+            row(LeoNod+i,leoChoices[i].label,92+42*i,true,info.scene==leoChoices[i].scene);
+        hug(218);
+    }else if(page==Main){
         out.heading=info.custom?L"自定义立绘":roleNames[info.skin];
         out.avatar=info.custom?-1:info.skin;
         out.days=L"相伴第 "+to_wstring(info.days)+L" 天";
@@ -29,7 +48,8 @@ inline Layout layout(UINT page,const Info& info,const companion::State& s){
         if(hours>=10000)out.focusTime=to_wstring(hours)+L"h "+to_wstring(minutes)+L"m";
         out.level=s.level;out.xp=s.xp;out.satiety=s.satiety;
         auto key=[&](int i,UINT id,const wchar_t* label,bool enabled=true,bool dot=false){
-            button(id,label,14+i%2*124,125+i/2*45,116,40,Kind::Key,i,enabled,false,dot);
+            const int y=info.custom?125+i/2*45:121+i/2*35;
+            button(id,label,14+i%2*124,y,116,info.custom?40:32,Kind::Key,i<6?i:i+2,enabled,false,dot);
         };
         key(0,Talk,L"说话",!sleeping);
         key(1,info.feeding?UINT(Meal):UINT(Feed),info.feeding?L"进食中":L"投喂",
@@ -37,22 +57,51 @@ inline Layout layout(UINT page,const Info& info,const companion::State& s){
         key(2,Study,!info.focus?L"专注":info.paused?L"已暂停":info.rest?L"休息中":L"专注中");
         key(3,Diary,L"日记",true,info.unread);
         key(4,Daily,L"动作",!sleeping);key(5,Closet,L"换装");
-        bool full=info.count>=int(Roster::capacity);
+        if(!info.custom){
+            key(6,Playroom,L"一起玩",!sleeping);
+            key(7,Stage,L"小剧场",!sleeping);
+        }
+    }
+    if(page==Main){
+        const bool full=info.count>=int(Roster::capacity);
         auto foot=[&](int i,UINT id,const wchar_t* label,bool enabled=true){
             button(id,label,footerEdges[i]+2,267,footerEdges[i+1]-footerEdges[i]-4,35,Kind::Foot,-1,enabled);
         };
         foot(0,Add,full?L"已满":L"＋角色",!full);
-        foot(1,Nap,sleeping?L"叫醒":L"休息");
+        if(leo)foot(1,Home,L"归位");
+        else foot(1,Nap,sleeping?L"叫醒":L"休息");
         foot(2,Hide,L"隐藏",info.tray);
         foot(3,RemoveRole,L"退出");
         foot(4,Settings,L"设置");
         out.items.back().dot=info.update.dot();
+    }else if(page==Playroom || page==Stage){
+        const bool theatre=page==Stage;
+        out.heading=theatre?L"小剧场":L"一起玩";
+        bool can=!info.custom && info.playReason.empty() && (!theatre || !info.partner.empty());
+        out.groups.push_back({61,!info.playReason.empty()?info.playReason:
+            !theatre?L"选一项，和我玩一小局吧！":
+            info.partner.empty()?L"前三项需要附近有另一位空闲园丁":L"园丁搭档  ·  "+info.partner});
+        if(theatre){
+            row(DrawFriend,L"你当模特我来画",101,can);
+            row(GiveFlower,L"借我一朵花",142,can);
+            row(FollowButterfly,L"一起追蝶",183,can);
+            hug(224);
+        }else{
+            row(TossBall,L"抛球与接球",99,can);
+            row(GuessHand,L"猜猜在哪只手",149,can);
+            row(CatchPetals,L"一起接花瓣",199,can);
+        }
+        if(theatre)out.groups.push_back({267,info.familyPartner.empty() && info.playReason.empty()?
+            L"拥抱需要同屏空闲的厂长":L"右键或按 Esc 收场"});
+        else out.groups.push_back({258,L"接球时，等光圈变绿再点"});
     }else if(page==Daily || page==Personality || page==Special){
         out.heading=L"动作";
         bool unique=info.entry!=Scene::Idle;
         int stride=unique?82:123;
+        const UINT tabs[]{Daily,Personality,Special};
+        const wchar_t* names[]{L"日常",L"个性",L"专属"};
         for(int i=0;i<(unique?3:2);++i)
-            button(Daily+i,i==0?L"日常":i==1?L"个性":L"专属",14+i*stride,59,stride-6,31,Kind::Tab,-1,true,page==Daily+i);
+            button(tabs[i],names[i],14+i*stride,59,stride-6,31,Kind::Tab,-1,true,page==tabs[i]);
         if(page==Special){
             const bool idol=info.entry==Scene::IdolEntry,qing=info.entry==Scene::ChuqingEntry;
             const bool nymph=info.entry==Scene::NymphEntry;
@@ -84,11 +133,12 @@ inline Layout layout(UINT page,const Info& info,const companion::State& s){
             row(Original,L"恢复园丁模型",140);
         }else{
             constexpr int columns=3,side=76,step=side+6;
-            for(int i=0;i<costumeCount;++i){
+            const int count=page==Add?characterCount:costumeCount;
+            for(int i=0;i<count;++i){
                 // Centre a short row without stretching its portraits or hit targets.
-                int line=i/columns,used=std::min(columns,costumeCount-line*columns);
+                int line=i/columns,used=std::min(columns,count-line*columns);
                 int x=14+(columns-used)*step/2+i%columns*step;
-                button((page==Add?AddClassic:Classic)+i,roleNames[i],x,57+line*81,side,side,Kind::Portrait,
+                button((page==Add?AddClassic:Classic)+i,characterName(i),x,57+line*81,side,side,Kind::Portrait,
                        i,page!=Add || info.count<int(Roster::capacity),page==Closet && i==info.skin);
             }
         }
@@ -122,15 +172,21 @@ inline Layout layout(UINT page,const Info& info,const companion::State& s){
         percentages(Alpha,123,info.opacity,{40,60,80,100});
         button(Roam,L"自动活动",14,159,117,32,Kind::Switch,-1,true,info.roam);
         button(Pin,L"保持置顶",137,159,117,32,Kind::Switch,-1,true,info.top);
-        const bool multiple=info.count>1;
-        const int cell=multiple?76:117;
-        if(multiple)button(RemoveRole,L"收起角色",14,197,cell,30);
-        button(Data,L"数据管理",multiple?96:14,197,cell,30);
-        button(Updates,L"检查更新",multiple?178:137,197,cell,30,Kind::Button,-1,true,false,info.update.dot());
-        out.groups.push_back({231,L"所有园丁"});
-        button(Care,L"主动关心",14,253,76,44,Kind::Switch,-1,true,s.care);
-        button(Social,L"同伴活动",96,253,76,44,Kind::Switch,-1,true,s.social);
-        button(FocusAntics,L"偶尔偷懒",178,253,76,44,Kind::Switch,-1,true,s.allowSlacking);
+        if(leo){
+            row(Updates,L"检查更新",205);
+            out.items.back().dot=info.update.dot();
+            if(info.count>1)row(RemoveRole,L"收起角色",251);
+        }else{
+            const bool multiple=info.count>1;
+            const int cell=multiple?76:117;
+            if(multiple)button(RemoveRole,L"收起角色",14,197,cell,30);
+            button(Data,L"数据管理",multiple?96:14,197,cell,30);
+            button(Updates,L"检查更新",multiple?178:137,197,cell,30,Kind::Button,-1,true,false,info.update.dot());
+            out.groups.push_back({231,L"所有园丁"});
+            button(Care,L"主动关心",14,253,76,44,Kind::Switch,-1,true,s.care);
+            button(Social,L"同伴活动",96,253,76,44,Kind::Switch,-1,true,s.social);
+            button(FocusAntics,L"偶尔偷懒",178,253,76,44,Kind::Switch,-1,true,s.allowSlacking);
+        }
     }else if(page==Data){
         out.heading=L"数据管理";
         out.groups.push_back({50,L"所有园丁共享一份陪伴存档"});
@@ -190,6 +246,16 @@ inline Layout layout(UINT page,const Info& info,const companion::State& s){
     if(page!=Main)button(parentPage(page),L"返回",9,9,32,32,Kind::Back);
     button(Close,L"关闭",227,9,32,32,Kind::Dismiss);
     return out;
+}
+
+inline Layout chatPage(const dialogue::Turn& turn,const dialogue::Reply* reply=nullptr,int avatar=0){
+    Layout page;page.page=Chat;page.heading=roleNames[0];page.avatar=avatar;
+    page.summary=reply?reply->text:turn.text;
+    page.items.push_back({reply?KeepTalking:FirstReply,reply?L"再聊聊":turn.first.label,12,83,118,31});
+    page.items.push_back({reply?UINT(Close):UINT(SecondReply),reply?L"先忙啦":turn.second.label,138,83,118,31});
+    page.items.push_back({Main,L"返回",6,4,30,28,Kind::Back});
+    page.items.push_back({Close,L"关闭",232,4,30,28,Kind::Dismiss});
+    return page;
 }
 
 inline Layout greeting(bool welcome,updates::Feature kind,int avatar,const updates::Status& status){

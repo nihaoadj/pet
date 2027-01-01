@@ -249,6 +249,46 @@ static void storage() {
         s.recipe=37;
         assert(store.save(s));
     }
+    // Independent legacy wire fixtures, including the retired outfit.
+    for(int format:{2,4}){
+        std::string old=format==2?"EMMA02":"EMMA04";
+        auto put=[&](uint32_t n){old.append(reinterpret_cast<const char*>(&n),4);};
+        put(1);old+='7';put(45);put(66);put(115);put(12345);
+        old.resize(115,0);put(43);put(9);old.append(125,'0');
+        if(format==4){put(40);put(5);put(1);put(456);put(1);}
+        put(1);put(116);put(1);put(1);put(2);put(0);put(1);put(1);put(6);
+        uint32_t hash=2166136261u;
+        for(unsigned char c:old)hash=(hash^c)*16777619u;
+        put(hash);
+        h=CreateFileW(file.c_str(),GENERIC_WRITE,0,nullptr,TRUNCATE_EXISTING,0,nullptr);
+        DWORD written=0;
+        assert(h!=INVALID_HANDLE_VALUE && WriteFile(h,old.data(),DWORD(old.size()),&written,nullptr));
+        CloseHandle(h);
+        for(int pass=0;pass<2;++pass){
+            Store store;State s;
+            assert(store.open(root,s)==Load::Loaded && !s.milestone && s.firstDay==115);
+            assert(s.recipe==43 && s.drainMs==12345 && s.level==L"7" && s.satiety==66);
+            assert(s.totalFocusMs==(format==4?4294967752ULL:0) && s.days.at(0).entries.at(0).costumes.at(0)==6);
+            assert(store.save(s));
+        }
+    }
+    {
+        Store store;State s;
+        assert(store.open(root,s)==Load::Loaded);
+        s.milestone=4;s.record(117,Kind::Milestone,1,3);
+        for(int d=118;d<160;++d)s.record(d,Kind::Play,1,0);
+        s.record(159,Kind::Play,1,0);s.record(159,Kind::Theatre,2,1,0,2);
+        assert(store.save(s));
+        State saved;
+        assert(Store::read(file,saved)==Load::Loaded && saved.milestone==4 && saved.days.size()==30);
+        auto& rows=saved.days[0].entries;
+        assert(rows[1].count==2 && rows[0].costumes==std::vector<int>({2,2}));
+        for(auto kind:{Kind::Play,Kind::Milestone,Kind::Theatre}){
+            s.days[0].entries[1].kind=kind;
+            s.days[0].entries[1].detail=4;
+            assert(store.save(s) && Store::read(file,saved)==Load::Invalid);
+        }
+    }
     // EMMA03 kept the session count but only the last 30 diary days.
     // Recover two grouped 25-minute sessions and one 45-minute session.
     {

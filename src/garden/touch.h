@@ -195,10 +195,14 @@ struct Gesture {
     // Pointer deltas are in canvas units, independent of zoom and DPI.
     // Bound the input before filtering so even a jump across monitors
     // cannot build up travel to be repaid when the pointer returns.
-    void follow(float x,float y,float dt){
+    void follow(float x,float y,float dt,float heading=0){
         const bool hand=action==Hold;
         if(hand){
-            x=std::clamp(x,-42.f-hit.x,304.f-hit.x);
+            // Turn the shoulder before reaching across the body. Leave
+            // some flex in the elbow even at the longest walking stride.
+            const float left=-42.f+165*std::min(0.f,heading);
+            const float right=304.f-78*std::max(0.f,heading);
+            x=std::clamp(x,left-hit.x,right-hit.x);
             y=std::clamp(y,-222.f-hit.y,162.f-hit.y);
         }else{
             x=std::tanh(x/92.f);y=std::tanh(y/112.f);

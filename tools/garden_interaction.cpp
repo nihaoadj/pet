@@ -11,7 +11,7 @@ int main(){
     {
         Faces faces;
         auto portrait=[&](int i){return faces.get(i,roleIcons[i]);};
-        for(int i=0;i<costumeCount;++i)assert(portrait(i));
+        for(int i=0;i<characterCount;++i)assert(portrait(i));
         Info info;info.count=3;info.canFeed=info.readable=info.roam=info.top=true;
         info.days=47;info.unread=true;info.focusMinutes=12*60+35;
         companion::State state;state.level=L"12";state.xp=72;state.satiety=89;
@@ -35,7 +35,56 @@ int main(){
             }
         }
         info.entry=Scene::Idle;
+        assert(parentPage(Stage)==Main && parentPage(Playroom)==Main);
+        for(bool custom:{false,true}){
+            info.custom=custom;
+            for(auto id:{Playroom,Stage}){
+                auto has=[id](const Layout& view){
+                    return std::any_of(view.items.begin(),view.items.end(),[id](const auto& b){return b.id==id;});
+                };
+                assert(has(layout(Main,info,state))==!custom && !has(layout(Daily,info,state)));
+            }
+            auto games=layout(Playroom,info,state);
+            assert((games.hit(100,120)>=0)==!custom);
+        }
+        info.custom=false;
+        assert(layout(Stage,info,state).hit(120,160)<0);
+        assert(layout(Stage,info,state).hit(120,242)<0);
+        info.familyPartner=L"厂长";
+        const auto family=layout(Stage,info,state);
+        assert(family.items.at(family.hit(120,242)).id==FamilyHug && family.hit(120,160)<0);
+        info.familyBusy=true;assert(layout(Stage,info,state).hit(120,242)<0);info.familyBusy=false;
+        assert(layout(Playroom,info,state).hit(120,250)<0);
+        info.partner=L"初晴";
+        assert(layout(Stage,info,state).hit(120,160)>=0);
+        const auto games=layout(Playroom,info,state);
+        for(int i=0;i<3;++i)
+            assert(games.items.at(games.hit(120,float(117+50*i))).id==TossBall+i);
+        assert(games.hit(120,250)<0);
         const CLSID png={0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
+        {
+            const auto hello=dialogue::timeOfDay(20);
+            auto drawChat=[&](Bitmap& board,const Layout& page,int hot=-1){
+                Graphics g(&board);
+                g.ScaleTransform(2.f,2.f);
+                Art(g).draw(page,portrait,hot);
+            };
+            Bitmap strip(width*2,chatHeight*6+32,PixelFormat32bppPARGB);
+            Graphics bg(&strip);bg.Clear(Color(0xffdce8e1));
+            for(int i=0;i<3;++i){
+                Bitmap tile(width*2,chatHeight*2,PixelFormat32bppPARGB);
+                auto view=i==0?chatPage(hello):i==1?chatPage(hello,&hello.second):
+                    chatPage(dialogue::checkIn(dialogue::Feeling::Tired));
+                for(auto& b:view.items){
+                    auto hit=view.hit(b.x+b.w/2.f,b.y+b.h/2.f);
+                    assert(b.y+b.h<=chatHeight && hit>=0 && &view.items[hit]==&b);
+                }
+                drawChat(tile,view,i==0?1:-1);
+                if(!i && tile.Save(L"build/gardener-chat.png",&png)!=Ok)return 2;
+                bg.DrawImage(&tile,0,i*(chatHeight*2+16));
+            }
+            if(strip.Save(L"build/gardener-chat-follow.png",&png)!=Ok)return 2;
+        }
         auto render=[&](const wchar_t* path,float scale,int cols,int dx,int dy,std::initializer_list<UINT> pages){
             int w=int(width*scale),h=int(height*scale),rows=int(pages.size())/cols;
             Bitmap board(cols*(w+dx)+dx,rows*(h+dy)+dy,PixelFormat32bppPARGB);
@@ -52,6 +101,7 @@ int main(){
             }
             return board.Save(path,&png)==Ok;
         };
+        if(!render(L"build/gardener-play-menu.png",1.5f,3,14,16,{Main,Playroom,Stage}))return 2;
         if(!render(L"build/gardener-interaction-pages.png",1,3,16,20,{Main,Closet,Daily,Study,Settings,Add}) ||
            !render(L"build/gardener-interaction.png",2,1,0,0,{Main}))return 2;
         info.skin=costumeIndex(int(Costume::Nymph));
@@ -62,28 +112,56 @@ int main(){
         info.entry=info.scene=Scene::TulipEntry;
         for(auto page:{Closet,Add}){
             auto view=layout(page,info,state);
-            for(int i=0;i<costumeCount;++i){
-                assert(costumeIndex(int(costumes[i]))==i);
+            const int count=page==Add?characterCount:costumeCount;
+            for(int i=0;i<count;++i){
+                assert(characterIndex(int(characterAt(i)))==i);
                 const auto& tile=view.items.at(i);
                 assert(tile.kind==Kind::Portrait && tile.art==i && tile.id==(page==Add?AddClassic:Classic)+i);
                 auto selected=info;selected.skin=i;
-                assert(tile.label==roleNames[i] && tile.label.find(L"园丁")==std::wstring::npos);
+                assert(tile.label==characterName(i) && tile.label.find(L"园丁")==std::wstring::npos);
                 assert(layout(Main,selected,state).heading==tile.label);
                 assert(tile.chosen==(page==Closet && i==info.skin));
                 assert(tile.w==76 && tile.h==76);
             }
-            if constexpr(costumeCount%3==1){
-                const auto& last=view.items.at(costumeCount-1);
+            if(count%3==1){
+                const auto& last=view.items.at(count-1);
                 float y=last.y+last.h/2.f;
-                assert(last.x==view.items.at(1).x && view.hit(134,y)==costumeCount-1);
+                assert(last.x==view.items.at(1).x && view.hit(134,y)==count-1);
                 assert(view.hit(52,y)<0 && view.hit(216,y)<0);
+            }else if(count%3==2){
+                const auto& left=view.items.at(count-2);
+                const auto& right=view.items.at(count-1);
+                float y=right.y+right.h/2.f;
+                assert(left.x==width-right.x-right.w && view.hit(134,y)<0);
+                assert(view.hit(93,y)==count-2 && view.hit(175,y)==count-1);
             }
+            assert(std::count_if(view.items.begin(),view.items.end(),[](const Button& b){return b.id==AddLeo;})
+                   ==(page==Add?1:0));
         }
         auto special=layout(Special,info,state);
         int replay=special.hit(126,124);
         assert(replay>=0 && special.items[replay].id==ReplayEntry && special.items[replay].label==L"采露献花");
         if(!render(L"build/gardener-tulip-menu.png",1.5f,3,16,16,{Closet,Special,Add}))return 2;
         info.entry=info.scene=Scene::Idle;
+        info.skin=leoIndex;
+        info.familyPartner=L"艾玛·伍兹";
+        const auto leo=layout(Main,info,state);
+        assert(leo.avatar==leoIndex && leo.level.empty() && leo.days.empty() && leo.focusTime.empty());
+        for(auto page:{Main,Settings,Add}){
+            auto view=layout(page,info,state);
+            for(const auto& b:view.items){
+                assert(b.id!=Talk && b.id!=Feed && b.id!=Closet && b.id!=Study && b.id!=Diary &&
+                       b.id!=Care && b.id!=Social && b.id!=Stage && b.id!=Playroom && b.id!=Data);
+                const int hit=view.hit(b.x+b.w*.5f,b.y+b.h*.5f);
+                assert(hit>=0 && &b==&view.items[hit]);
+            }
+        }
+        assert(leo.items.at(leo.hit(120,110)).id==LeoNod && leo.items.at(leo.hit(120,152)).id==LeoWalk);
+        assert(leo.items.at(leo.hit(120,194)).id==LeoIdle && leo.items.at(leo.hit(32,282)).id==Add);
+        assert(leo.items.at(leo.hit(120,236)).id==FamilyHug);
+        info.focus=true;assert(layout(Main,info,state).hit(120,236)<0);info.focus=false;
+        if(!render(L"build/gardener-leo-menu.png",1.5f,3,14,16,{Add,Main,Settings}))return 2;
+        info.familyPartner.clear();assert(layout(Main,info,state).hit(120,236)<0);
         info.skin=costumeIndex(int(Costume::Idol));info.days=1;info.unread=false;state.level=L"1";
         info.focusMinutes=0;assert(layout(Main,info,state).focusTime==L"0 分钟");
         info.focusMinutes=59;assert(layout(Main,info,state).focusTime==L"59 分钟");

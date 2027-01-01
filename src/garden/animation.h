@@ -5,6 +5,8 @@
 #include "feeding.h"
 #include "study.h"
 #include "touch.h"
+#include "guide.h"
+#include "play_types.h"
 #include <array>
 #include <iterator>
 
@@ -105,6 +107,8 @@ struct Frame {
     study::Pose studyPose{};
     RestPose restPose=RestPose::Standing;
     touch::Sample reaction{};
+    play::Pose playPose{};
+    GuidedStep guided{};
     bool feedingNow() const {return scene==Scene::Offer || scene==Scene::Eat || scene==Scene::Withdraw ||
         scene==Scene::Present || scene==Scene::Accept || scene==Scene::Retract;}
     feeding::Motion meal() const {
@@ -137,6 +141,7 @@ class Garden {
     static constexpr int levels[]{4,7,0,5,2,6,1,3};
     int activity;
     unsigned seed;
+    bool leo=false;
     std::array<Scene,3> recent{};
     double rest,remaining=0;
     RestPose restPose=RestPose::Standing;
@@ -150,6 +155,10 @@ class Garden {
     // Called only at the end of an idle period. A bounded weighted draw
     // keeps every eligible gesture possible without retries or allocations.
     Scene choose() {
+        // Leo has a much longer idle performance. Do not interrupt it with
+        // Emma's emotes, props or entrances, even with auto activity enabled.
+        if(leo)return recent[0]==Scene::Nod?Scene::Walk:
+            recent[0]==Scene::Walk?Scene::Nod:random()<.65?Scene::Nod:Scene::Walk;
         // Reserve full entrances for a skin change or explicit replay.
         const Scene gestures[]{nymph?Scene::NymphWard:Scene::ChuqingBreeze,
                                nymph?Scene::NymphSwing:Scene::ChuqingChase};
@@ -196,8 +205,11 @@ public:
         pet.pose.time=random()*9;
         rest=1.15+.51*(7-activity)+.9*random();
     }
+    void useLeo(){leo=true;play(Scene::Idle);}
+    bool isLeo() const {return leo;}
+    Pace pace() const {return activity<=2?Pace::Quiet:activity>=5?Pace::Lively:Pace::Normal;}
     const wchar_t* temperament() const {
-        return activity<=2?L"安静":activity>=5?L"活泼":L"悠闲";
+        return pace()==Pace::Quiet?L"安静":pace()==Pace::Lively?L"活泼":L"悠闲";
     }
     Frame frame() const { return {pet.pose,scene,(focused || status==Status::Working) && scene==Scene::Read,strideScale,serving,focused,false,student.p,restPose}; }
     // Carry, toss and landing temporarily own the pose, not the wake state.
@@ -259,7 +271,7 @@ public:
             recent={remembered,recent[0],recent[1]};
         Action action=Action::Idle;
         switch (next) {
-        case Scene::Idle: rest=(10.5-activity)*(.72+.56*random()); break;
+        case Scene::Idle: rest=leo?24+16*random():(10.5-activity)*(.72+.56*random()); break;
         case Scene::Jump: action=Action::Jump; break;
         case Scene::Walk: action=Action::Walk; break;
         case Scene::Run: action=Action::Run; break;

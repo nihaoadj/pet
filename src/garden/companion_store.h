@@ -48,7 +48,7 @@ class Store {
         return value;
     }
     static std::string encode(const State& s) {
-        Output out{"EMMA04"};
+        Output out{"EMMA05"};
         out.put(uint32_t(s.level.size()));
         for(wchar_t digit:s.level)out.bytes.push_back(char(digit));
         out.put(s.xp);out.put(s.satiety);out.put(s.firstDay);out.put(uint32_t(s.drainMs));
@@ -59,11 +59,14 @@ class Store {
         out.wide(s.lastGiftUtc);out.wide(s.lastSeenUtc);out.wide(s.lastCareUtc);out.wide(s.lastSocialUtc);
         out.put(s.recipe);out.put(s.favoredRecipe);out.bytes+=s.favorites.to_string();
         out.put(s.lastMinutes);out.put(s.focusCarry);out.put(s.allowSlacking);
-        out.wide(s.totalFocusMs);
+        out.wide(s.totalFocusMs);out.put(s.milestone);
         out.put(uint32_t(s.days.size()));
         for(const auto& day:s.days){
             out.put(day.day);out.put(uint32_t(day.entries.size()));
             for(const auto& e:day.entries){
+                // Older readers only know solo games. Let them report a
+                // newer save, not a damaged one, only when a match exists.
+                if(e.kind==Kind::Play && e.detail==3)out.bytes.replace(0,6,"EMMA06");
                 out.put(uint32_t(e.kind));out.put(e.detail);out.put(e.recipe);out.put(e.count);
                 out.put(uint32_t(e.costumes.size()));
                 for(int c:e.costumes)out.put(c);
@@ -78,7 +81,9 @@ class Store {
         auto stamp=in.get();
         bytes.resize(bytes.size()-4);
         if(stamp!=checksum(bytes))return false;
-        const bool timed=bytes.compare(0,6,"EMMA04")==0;
+        const bool doubles=bytes.compare(0,6,"EMMA06")==0;
+        const bool current=doubles || bytes.compare(0,6,"EMMA05")==0;
+        const bool timed=current || bytes.compare(0,6,"EMMA04")==0;
         const bool study=timed || bytes.compare(0,6,"EMMA03")==0;
         bool recipes=study || bytes.compare(0,6,"EMMA02")==0;
         if(!recipes && bytes.compare(0,6,"EMMA01")!=0)return false;
@@ -112,6 +117,7 @@ class Store {
             if(!s.lastMinutes)return false;
         }
         if(timed)s.totalFocusMs=in.wide();
+        if(current)s.milestone=in.get(4);
         const auto days=in.get(30);
         for(unsigned d=0;d<days;++d){
             Day day{int(in.get(INT_MAX)),{}};
@@ -119,11 +125,15 @@ class Store {
             auto rows=in.get();
             if(!rows||rows>(bytes.size()-in.pos)/24)return false;
             for(unsigned j=0;j<rows;++j){
-                auto k=Kind(in.get(uint32_t(Kind::ReunionGift)));
+                auto k=Kind(in.get(uint32_t(current?Kind::Theatre:Kind::ReunionGift)));
                 bool food=k==Kind::Meal||k==Kind::Gift||k==Kind::ReunionGift;
                 Entry e{k,int(in.get(food?7:k==Kind::Touch?2:k==Kind::Focus && study?180:9)),int(in.get(124)),{},in.get()};
                 auto participants=in.get(8);
                 if(!e.count||!participants)return false;
+                const bool match=doubles && k==Kind::Play && e.detail==3;
+                const bool pair=k==Kind::Theatre || match;
+                if(k>=Kind::Play && (e.detail>((k==Kind::Milestone || match)?3:2) || e.recipe ||
+                    participants!=(pair?2u:1u)))return false;
                 while(participants--){
                     // Diary IDs are historical facts, not active menu indices.
                     e.costumes.push_back(int(in.get(INT_MAX)));
@@ -175,7 +185,7 @@ public:
         if(!ok)return Load::Error;
         if(bytes.size()>=6 && bytes.compare(0,4,"EMMA")==0 &&
            bytes[4]>='0' && bytes[4]<='9' && bytes[5]>='0' && bytes[5]<='9' &&
-           bytes.compare(0,6,"EMMA04")>0)return Load::Newer;
+           bytes.compare(0,6,"EMMA06")>0)return Load::Newer;
         if(original)*original=std::move(bytes);
         if(!(original?decode(*original,s):decode(std::move(bytes),s)))return Load::Invalid;
         return Load::Loaded;

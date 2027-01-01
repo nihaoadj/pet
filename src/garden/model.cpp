@@ -22,6 +22,7 @@ constexpr unsigned kittySkin=0x100000c,wilisCollar=0x100000d,wilisPearl=0x100000
 constexpr unsigned tulipSilk=0x100001c,tulipFace=0x100001d,tulipTwine=0x100001e;
 constexpr unsigned tulipGlass=0x2000000,tulipVeil=0x100001f,tulipSatin=0x1000020;
 constexpr unsigned tulipWing=0x1000021;
+constexpr unsigned leoFabric=0x1000022,leoFold=0x1000023;
 constexpr unsigned qingSilk=0x100000f,qingFace=0x1000010,qingStraw=0x1000011,qingYarn=0x1000012,qingSkin=0xf9dbcf;
 #include "nymph_detail.inl"
 #include "kitty_skin.inl"
@@ -90,6 +91,8 @@ Model::Vertex Model::project(Mapped v) const {
 // Orthographic projection makes screen-space interpolation exact. Zero
 // selects the base atlas, and named materials select detail maps or ramps.
 void Model::triangle(const Vertex& a,const Vertex& b,const Vertex& c,unsigned material,bool twoSided) {
+    const bool foldLayer=material==leoFold;
+    if(foldLayer)material=leoFabric;
     if(recording){recording->push_back({a,b,c,material});return;}
     float bx=b.x-a.x,by=b.y-a.y,cx=c.x-a.x,cy=c.y-a.y;
     float area=bx*cy-by*cx;
@@ -113,15 +116,15 @@ void Model::triangle(const Vertex& a,const Vertex& b,const Vertex& c,unsigned ma
             unsigned rgb=material;
             bool jaw=false;
             const bool tulipMap=material==tulipSilk || material==tulipFace;
-            if(tulipMap || material==qingSilk || material==qingFace || !material || material==videoFace || material==idolFace || material==nymphCloth ||
+            if(tulipMap || material==leoFabric || material==qingSilk || material==qingFace || !material || material==videoFace || material==idolFace || material==nymphCloth ||
                material==classicVideo || material==kittyFabric || material==kittySkin ||
                material==wilisSilk || material==wilisFace || material==wilisCollar) {
                 const bool wilisMap=material==wilisSilk || material==wilisFace || material==wilisCollar;
                 const bool kittyMap=material==kittyFabric || material==kittySkin;
                 const bool qingMap=material==qingSilk || material==qingFace;
-                int width=tulipMap?tulipWidth:qingMap?qingWidth:wilisMap?wilisWidth:kittyMap?kittyWidth:material==classicVideo?classicWidth:
+                int width=material==leoFabric?leoWidth:tulipMap?tulipWidth:qingMap?qingWidth:wilisMap?wilisWidth:kittyMap?kittyWidth:material==classicVideo?classicWidth:
                           material==idolFace?idolSize:material?nymphWidth:texWidth;
-                int height=tulipMap?tulipHeight:qingMap?qingHeight:wilisMap?wilisHeight:kittyMap?kittyHeight:material==classicVideo?classicHeight+288:
+                int height=material==leoFabric?leoHeight:tulipMap?tulipHeight:qingMap?qingHeight:wilisMap?wilisHeight:kittyMap?kittyHeight:material==classicVideo?classicHeight+288:
                            material==idolFace?idolSize:material?nymphHeight:texHeight;
                 float u=std::clamp(a.u+v*(b.u-a.u)+w*(c.u-a.u),0.f,width-1.01f);
                 float t=std::clamp(a.v+v*(b.v-a.v)+w*(c.v-a.v),0.f,height-1.01f);
@@ -287,10 +290,10 @@ void Model::triangle(const Vertex& a,const Vertex& b,const Vertex& c,unsigned ma
                     jaw=t>169 && u>60 && u<151;
                 }
                 if(material==classicVideo && t>176 && t<352) {
-                    rgb=classicDetail(u+.5f,t+.5f,rgb,pixel->displaySize);
+                    rgb=classicDetail(u+.5f,t+.5f,rgb,pixel->displaySize,classicProfile);
                     // Align the two mouth corners on the moving cheek
                     // mesh. During deceleration the lips close gradually.
-                    if(classicSmile>0 && t>282 && t<337 && u>177 && u<263) {
+                    if(!familyPose && classicSmile>0 && t>282 && t<337 && u>177 && u<263) {
                         float du=u-219.5f,dt=t-308;
                         float lipU=334.6f+.658f*du,lipV=619.8f+.625f*dt;
                         auto s=detailMap+int(lipV)*width+int(lipU);
@@ -299,6 +302,8 @@ void Model::triangle(const Vertex& a,const Vertex& b,const Vertex& c,unsigned ma
                         float fade=smooth((43-std::abs(du))/13)*smooth((26-std::abs(dt))/11);
                         rgb=mixRGB(rgb,smile,classicSmile*fade);
                     }
+                    if(classicProfile>0 && t>247)
+                        rgb=classicSide(u+.5f,t+.5f,rgb,classicSmile,classicProfile,classicLookUp);
                     jaw=t>260 && u>135 && u<301;
                 }
             }
@@ -448,6 +453,10 @@ void Model::triangle(const Vertex& a,const Vertex& b,const Vertex& c,unsigned ma
                 }
             }
             unsigned shaded=tint(rgb,light);
+            // Only the very same piece of cloth receives the bent-arm
+            // or bent-knee texture. Never blend through an occluder.
+            if(foldLayer && z==depth[at])
+                shaded=0xff000000|mixRGB(rgba[at],shaded,meeting->pose);
             if(material==nymphCloth && summerPose.seat>0 && a.v>=skirtUV && a.v<skirtUV+240) {
                 // The long leaves thin towards the tips. Keep the already
                 // drawn leg and sandal visible through the veined fabric.
@@ -862,7 +871,7 @@ void Model::head(const Rig& r) {
     }
 }
 
-void Model::outfit(const Rig& r) {
+void Model::outfit(const Rig& r,float crouch) {
     P waist=local(r.belt),chest=waist+P{0,r.breath/ratio,0};
     Rotation roll(r.twist),flap(r.skirt);
     const float rest=1-r.amount;
@@ -893,7 +902,28 @@ void Model::outfit(const Rig& r) {
         }
         return chest+roll.roll(p-pivot);
     };
-    auto skirt=[&](P p){return waist+flap.roll(hips.yaw(p-pivot));};
+    auto skirt=[&](P p){
+        P q=waist+flap.roll(hips.yaw(p-pivot));
+        // Tulip's translucent layers already follow both knees.
+        if(crouch>0 && !tulip()){
+            // Lift the front over the bent thighs. Let the side and back
+            // panels hang freely and gather very long hems above the shoes.
+            const float h=q.y-waist.y;
+            const float front=smooth((q.z+26)/55);
+            const float lap=std::clamp(h-6,0.f,111.f);
+            const float load=crouch*smooth(lap/111);
+            q.x+=load*(q.x-waist.x)*.12f;
+            // The split qipao has its own front panel and knee lift.
+            if(!chuqing()){
+                q.z+=load*(5+73*front);
+                q.y-=crouch*lap*(.14f+.51f*front);
+                if(front>0 && h>10 && h<155)
+                    for(const auto& leg:seatLegs)sitting::support(q,leg,front*smooth(crouch*4));
+            }
+            q.y-=crouch*std::max(0.f,h-117)*.87f;
+        }
+        return q;
+    };
     if(tulip()){tulipDress(top,skirt,r);return;}
     if(chuqing()){chuqingDress(top,skirt,r);return;}
     if(wilis()){wilisDress(top,skirt,r);return;}
@@ -1169,10 +1199,12 @@ LegPose runLeg(const Rig& r,int i) {
     return {hip,hip+axis*along+forward*rise,hip+offset};
 }
 
-void Model::legs(const Rig& r,const Frame&) {
+#include "play_pose.inl"
+#include "family_pose.inl"
+void Model::legs(const Rig& r,const Frame& f) {
     const auto& gait=r.gait;
-    const float move=gait.weight;
     for(int i=0;i<2;++i) {
+        float move=gait.weight;
         float d=i?1.f:-1.f;
         const Leg& l=r.leg[i];
         float raise=std::max(0.f,(stance[i].ankle.y-l.ankle.y)/ratio);
@@ -1186,17 +1218,12 @@ void Model::legs(const Rig& r,const Frame&) {
         // the leg in screen space.
         if(!i)ankle.z-=25*r.heelKick;
         const auto& step=gait.foot[i];
-        P joint{95+15*d,step.jointY,step.jointZ};
-        P targetKnee{95+15*d,step.kneeY,step.kneeZ};
-        P axis=(joint-targetKnee).normal();
-        if(gait.run) {
+        P axis{0,1,0};
+        if(move>0) {
             auto leg=runLeg(r,i);
             hip=leg.hip;knee=leg.knee;
             axis=(leg.ankle-knee).normal();
             ankle=leg.ankle-(P{0,44,0}*(1-move)+axis*(44*move));
-        } else {
-            knee=knee+(targetKnee-knee)*move;
-            ankle=ankle+(joint-axis*44-ankle)*move;
         }
         if(tulip()) {
             tulipPlant(r,i,hip,knee,ankle);
@@ -1231,10 +1258,30 @@ void Model::legs(const Rig& r,const Frame&) {
             knee.x+=(i?8.f:-3.f)*(1-r.amount);
             ankle.x+=(i?17.f:6.f)*(1-r.amount);
         }
+        if(f.playPose.weight>0){
+            if(f.playPose.bend>0)
+                plantForPlay(f.playPose,i,turn,hip,knee,ankle,axis,move);
+            else if(!f.playPose.chase)
+                sideStep(f.playPose,i,r.yaw,knee,ankle);
+            seatLegs[i]={hip,knee,ankle};
+            if(chuqing())chuqingLegs[i]=seatLegs[i];
+        }
         // Build the leg rings on the bent bones to preserve their thickness.
         if(r.seat>0){
             sitting::bend(hip,knee,ankle,r.lowering/ratio,seatReach);
             seatLegs[i]={hip,knee,ankle};
+        }
+        float familyPitch=0;
+        if(familyPose){
+            const auto from=LegPose{hip,knee,ankle};
+            familyLeg(i,hip,knee,ankle,familyPitch);
+            if(meeting){
+                hip=from.hip+(hip-from.hip)*meeting->pose;
+                knee=from.knee+(knee-from.knee)*meeting->pose;
+                ankle=from.ankle+(ankle-from.ankle)*meeting->pose;
+            }
+            if(chuqing())chuqingLegs[i]={hip,knee,ankle};
+            move=0;
         }
         if(tulip()) {
             if(live && tulipExit>0){
@@ -1276,19 +1323,25 @@ void Model::legs(const Rig& r,const Frame&) {
             }
             idolLeg[i]={knee,ankle,toes};
         }
-        Rotation roll(l.foot),point(-toes),out(turnout);
+        Rotation roll(familyPose?0:l.foot),point(familyPose?familyPitch:-toes),out(familyPose?d*5:turnout);
         auto rest=[&](P p){return roll.roll(point.pitch(out.yaw(p)));};
         // The swing points the toes independently of the lower leg.
         // Continue the shin to the ankle, then pivot the sandal there.
         const float seated=nymph()?summerPose.seat:0.f;
-        if(seated>0)axis=(ankle-knee).normal();
+        if(seated>0 || familyPose)axis=shin;
         Rotation toe(step.pitch);
         P cuff=(P{1,0,0}-axis*axis.x).normal(),instep=cuff.cross(axis);
         auto shaft=[&](P p){return cuff*p.x+axis*p.y+instep*p.z;};
-        auto orient=[&](P p){return rest(p)*(1-move)+shaft(p)*move;};
+        auto orient=[&](P p){return familyPose?shaft(p):rest(p)*(1-move)+shaft(p)*move;};
         // Blend the lower shaft into the foot around the ankle, so that
         // rolling over the toe never pitches the whole calf with the shoe.
         auto boot=[&](P p){
+            if(familyPose){
+                // Align the leather opening with the tibia and let the
+                // instep turn into the planted sole below the ankle.
+                P upper=shaft(p),shoe=rest(p);
+                return ankle+upper+(shoe-upper)*smooth((p.y-5)/38);
+            }
             if(dress() && move<1) {
                 // Let the instep ease the shin into the heel. Both toes
                 // retain the same contact height throughout the blend.
@@ -1343,19 +1396,38 @@ void Model::legs(const Rig& r,const Frame&) {
             float t=pos[j],flex=4*t*(1-t);
             float tuck=smooth((t-.70f)/.28f);
             float wrinkle=std::sin(3.6f*x+z+26*t)*smooth((t-.6f)/.27f);
-            P axis=knee+(ankle-knee)*t+P{1.9f*d*flex,0,-5*flex};
+            P axis=knee+(ankle-knee)*t+P{1.9f*d*flex,0,(familyPose?-1.2f:-5)*flex};
             P radial=around*(1-tuck)+orient({x,0,z})*tuck;
-            P p=axis*(1-tuck)+boot({0,(t-1)*80,0})*tuck+radial*(radius[j]+.55f*wrinkle);
+            float span=familyPose?(ankle-knee).length():80.f;
+            float width=radius[j]+.55f*wrinkle+(familyPose?1.15f*smooth(t*3)*(1-tuck):0.f);
+            P p=axis*(1-tuck)+boot({0,(t-1)*span,0})*tuck+radial*width;
             p=p+shin*(wrinkle*1.1f);
             float light=.63f+.32f*lit+.10f*smooth(t*4)-.25f*smooth((t-.91f)/.1f);
+            if(familyPose)light*=1.20f+.15f*std::sin(t*51+2*x)*smooth((t-.68f)/.28f);
             return wardrobe::cloth(p,wardrobe::denim,128+108*x*d,82+83*std::min(1.07f,t),light);
         });
+        if(familyPose && classic()){
+            // The two rows of topstitching follow the calf up from the
+            // leather. Leave space for the little fold of tucked denim.
+            auto stitch=[&](float t,float offset){
+                float flex=4*t*(1-t);
+                float r=11.9f-1.2f*smooth((t-.42f)/.34f);
+                return knee+(ankle-knee)*t+P{1.9f*d*flex,0,-1.2f*flex}
+                    -sideAxis*r+front*offset;
+            };
+            for(int k=0;k<12;++k){
+                float t=k*.077f;
+                thread(stitch(t,0),stitch(t+.077f,0),1.35f,0x242e47);
+                for(float offset:{-1.4f,1.4f})
+                    thread(stitch(t,offset),stitch(t+.044f,offset),.57f,0x998d78);
+            }
+        }
         part(PixelArt::Boot);
         auto lit=[&](P p,float x,float z) {
             float u=451+x*(p.y>43?19:14);
             float v=std::clamp(823+p.y*1.81f,823.f,939.f);
             float glint=smooth((p.y-48)/9.f)*smooth((.57f-std::abs(x+.26f))/.57f);
-            return Mapped{boot(p),u,v,.72f+.39f*z-.13f*x+.25f*glint};
+            return Mapped{boot(p),u,v,(.72f+.39f*z-.13f*x+.25f*glint)*(familyPose?1.22f:1.f)};
         };
         // Inner wall, rolled rim, outer shaft and ankle form one continuous
         // section. No exposed horizontal cut at the top of the boot.
@@ -1376,6 +1448,21 @@ void Model::legs(const Rig& r,const Frame&) {
             });
         lathe<28>({{62,0,13,25,13},{64,0,13.3f,25,13},{66,0,12.6f,24,13},
             {67.6f,0,10,21,13},{68,0,0,0,13}},0x201b1a,lit);
+        if(familyPose && classic()){
+            for(int j=0;j<24;++j){
+                auto edge=[&](int k,float y,float x,float z,float ahead){
+                    float a=tau*k/24.f;
+                    return boot({x*std::sin(a),y,ahead+z*std::cos(a)});
+                };
+                thread(edge(j,1,13.6f,13.6f,0),edge(j+1,1,13.6f,13.6f,0),.87f,0x997051);
+                thread(edge(j,61,13.4f,24.7f,12),edge(j+1,61,13.4f,24.7f,12),.75f,0x956e51);
+            }
+            P loop=boot({0,-4,-15});
+            thread(boot({0,9,-11}),loop,1.35f,0x76513e);
+            thread(loop,boot({0,1,-12}),1.25f,0xb59770);
+            thread(boot({-10,36,3}),boot({-13,54,-2}),.74f,0x996a49);
+            thread(boot({-13,54,-2}),boot({-13,60,-2}),.74f,0x996a49);
+        }
         // Laces arch across the front of the shaft between recessed eyelets.
         for(int j=0;j<4;++j) {
             float y=8+j*7.1f,w=5.3f-j*.58f,z=12.5f-j*.75f;
@@ -1473,6 +1560,14 @@ ArmPose Model::armPose(const Rig& r,int i) {
         Swing track=g.run?runSwing(i,g.foot[0].phase):
             Swing{-6+24*drive,15+25*follow,6+15*follow,9+wide*.5f,
                   9+wide*1.18f-(i?11.f:8.f),12*follow,-10};
+        if(g.freeHands){
+            // No toolbox in a chase. Mirror the free arm half a cycle
+            // later and carry the elbows a little closer to the waist.
+            if(!i)track=runSwing(1,g.foot[0].phase+.5f);
+            track.upper=.83f*track.upper+2;
+            track.fore=.88f*track.fore+6;
+            track.palm=.88f*track.palm+6;
+        }
         // Swing the bones in their own planes. Projecting out the
         // lateral excursion keeps arm lengths fixed. Blend directions,
         // not joint positions, through the start and stop turns.
@@ -1575,6 +1670,8 @@ void Model::drawGrip(const Handle& handle,P wrist,P tip,float weight,bool stick,
 #include "rest_model.inl"
 #include "touch_arm.inl"
 void Model::arms(const Rig& r,const Frame& f) {
+    const auto& action=f.playPose;
+    P hands[2]{};
     const Gait& g=r.gait;
     const float running=g.run?g.weight:0;
     // Two-handed purses transfer to the loaded hand before the other
@@ -1756,8 +1853,8 @@ void Model::arms(const Rig& r,const Frame& f) {
         if(f.scene==Scene::Idle && (tulip() || chuqing()) && i && h[touch::Bag]>0 && release==0)
             reactArm(h,0,r.yaw,shoulder,elbow,wrist,fingers);
         else if(f.scene==Scene::Idle)reactArm(h,i,r.yaw,shoulder,elbow,wrist,fingers);
-        const float spreadPalm=i?f.reaction[touch::Spread]:0;
-        const float clasp=i?f.reaction[touch::Curl]:0;
+        const float spreadPalm=familyPose?.66f:blend(i?h[touch::Spread]:0,1-action.close[i],action.weight);
+        const float clasp=blend(i?h[touch::Curl]:0,action.close[i],action.weight);
         if(!feedingPose && transitionWeight<=0)previousArm[i]={shoulder,elbow,wrist,fingers,handlePitch,handleYaw};
         const float w=feedingPose?f.serving.previousWeight(float(f.pose.age)):transitionWeight;
         if(w>0) {
@@ -1767,11 +1864,22 @@ void Model::arms(const Rig& r,const Frame& f) {
             wrist=joint(wrist,a.wrist);fingers=joint(fingers,a.fingers);
             handleYaw=blend(handleYaw,a.handleYaw,w);handlePitch=blend(handlePitch,a.handlePitch,w);
         }
+        if(action.weight>0 && !meeting)playArm(action,r,i,shoulder,elbow,wrist,fingers);
+        if(familyPose){
+            ArmPose from{shoulder,elbow,wrist,fingers,0,0};
+            familyArm(i,shoulder,elbow,wrist,fingers);
+            if(meeting){
+                shoulder=from.shoulder+(shoulder-from.shoulder)*meeting->pose;
+                elbow=from.elbow+(elbow-from.elbow)*meeting->pose;
+                wrist=from.wrist+(wrist-from.wrist)*meeting->pose;
+                fingers=from.fingers+(fingers-from.fingers)*meeting->pose;
+            }
+        }
         if(live)displayedArm[i]={shoulder,elbow,wrist,fingers,handlePitch,handleYaw};
         // Rings perpendicular to each bone keep the cloth folds, rolled
         // cuffs, seam and glove attached through every elbow rotation.
         auto lateral=[&](P axis) {
-            if((f.scene==Scene::Toolbox || g.weight>0 || feedingPose || studyHands || f.scene==Scene::Sleep ||
+            if((familyPose || f.scene==Scene::Toolbox || g.weight>0 || feedingPose || studyHands || f.scene==Scene::Sleep ||
                 summerPose.weight>0) && axis.y>-.98f) {
                 // Transport the resting sleeve frame through the forward
                 // reach. A fixed reference axis would flip near a pole.
@@ -1851,18 +1959,21 @@ void Model::arms(const Rig& r,const Frame& f) {
         P delta=fingers-wrist;
         P mid=wrist+delta*.54f;
         P across=lateral(delta.normal());
-        if(i && h[touch::Clasp]>0){
+        if(action.weight>0 || (i && h[touch::Clasp]>0)){
             // Transport the finger spread through a palm facing the viewer.
             // Crossing the camera axis must not swap thumb and little finger.
             const P axis=delta.normal();
             const float k=axis.x/std::max(.01f,1+axis.z);
             const P sideOfHand{1-axis.x*k,-axis.y*k,-axis.x};
-            across=(across+(sideOfHand-across)*smooth(3*h[touch::Clasp])).normal();
+            across=(across+(sideOfHand-across)*smooth(3*std::max(action.weight,h[touch::Clasp]))).normal();
         }
         const float swing=f.scene==Scene::Still?0:2.1f*std::sin(float(f.pose.time)*2.06f);
         float handleRoll=swing-7*g.weight*g.swing;
         P grasp=mid+delta*.205f;
         grip[i]=screen(grasp);
+        if(action.weight>0)hands[i]=rotate(grasp);
+        const auto visible=project({grasp});
+        palms.hand[i]={visible.x/side,visible.y/side};
         if(chuqing())qingPalm[i]=grasp;
         if(tulip())tulipPalms[i]=grasp;
         Handle handle{grasp,Rotation(handleRoll-4),Rotation(handlePitch),Rotation(handleYaw)};
@@ -1903,6 +2014,12 @@ void Model::arms(const Rig& r,const Frame& f) {
         const P curl=across.cross(delta.normal()).normal();
         part(dress()?PixelArt::Porcelain:PixelArt::Glove);
         const unsigned handColor=chuqing()?0xf4cfbf:kitty()?0xf2c3b5:dress()?0xffdecf:classic()?0xe3e5ee:glove;
+        const float fist=action.weight*action.close[i];
+        if(fist>0){
+            // Fill the heel between the cuff and the curled fingers.
+            const P centerOfPalm=grasp-delta*.12f;
+            oval(centerOfPalm,P{9.2f,8.5f,7.6f}*fist,handColor);
+        }
         along(wrist,mid,[&](auto ring,auto lighting){
             surface<14>(6,pixel?handColor:0,[&](int j,float x,float nz){
                 constexpr float t[]{-.06f,0,.31f,.37f,.76f,1.f};
@@ -2007,6 +2124,11 @@ void Model::arms(const Rig& r,const Frame& f) {
                 joint=joint+(knuckle+delta*.24f+face.yaw({0,0,4})-joint)*flex;
                 end=end+(knuckle-delta*.04f+face.yaw({0,0,7})-end)*flex;
             }
+            if(fist>0){
+                // Wrap the fingers around the front edge of the basket or page.
+                joint=joint+(around({spread*4.15f,-5,5})-joint)*fist;
+                end=end+(around({spread*3.72f,3.7f,6})-end)*fist;
+            }
             if(penHold>0){
                 // Index over the barrel, middle finger beneath. The
                 // two shorter fingers close towards the heel of the palm.
@@ -2044,6 +2166,12 @@ void Model::arms(const Rig& r,const Frame& f) {
         thumb=thumb+(mid+across*(-8*d)-curl*3+delta*.12f-thumb)*running;
         thumb=thumb+(mid-across*(14*d)+delta*.09f-thumb)*spreadPalm;
         thumb=thumb+(mid-across*(5*d)+face.yaw({0,0,8})-thumb)*clasp;
+        if(fist>0){
+            thumb=thumb+(around({-8*d,2,7})-thumb)*fist;
+            const P pad=thumb+(around({-2*d,1,9})-thumb)*fist;
+            capsule(thumb,pad,2.45f*fist,2.2f*fist,handColor);
+            oval(pad,P{2.2f,2.2f,2.2f}*fist,handColor);
+        }
         if(penHold>0){
             thumb=thumb+(around({5,4,-3})-thumb)*penHold;
             P pad=thumb+(around({4,-1,-2.5f})-thumb)*penHold;
@@ -2069,6 +2197,7 @@ void Model::arms(const Rig& r,const Frame& f) {
         inFront=false;
         if(!i && !kitty() && !wilis() && !chuqing() && !tulip())caseModel(handle,r.caseScale);
     }
+    if(action.weight>0 && action.appear>0 && action.prop!=play::Prop::None)playProp(action,hands);
 }
 
 // Combine 2 x 2 samples directly into the layered window. SSE2 is part of
@@ -2111,6 +2240,8 @@ std::vector<Model::Face> Model::standingMesh() {
     return faces;
 }
 
+#include "leo.inl"
+
 void Model::draw(Gdiplus::Graphics& g,const Rig& base,const Frame& f,float px,unsigned* dib,V offset,PixelArt* style) {
     // The pixel renderer owns the sampling grid. Only the standalone
     // smooth model needs an additional pair of samples per axis.
@@ -2127,6 +2258,14 @@ void Model::draw(Gdiplus::Graphics& g,const Rig& base,const Frame& f,float px,un
     depth.resize(rgba.size());
     std::fill(rgba.begin(),rgba.end(),0u);
     std::fill(depth.begin(),depth.end(),-10000.f);
+    if(pixel && pixel->skin==Costume::Leo) {
+        flight={};seatDrop=0;
+        if(familyPose)familyView(true);
+        Leo(*this,f).draw();
+        std::copy(rgba.begin(),rgba.end(),dib);
+        pixel=nullptr;
+        return;
+    }
     const bool replayKitty=live && kitty() && f.scene==Scene::KittyEntry && f.pose.age+.001<entryAge;
     entryAge=kitty() && f.scene==Scene::KittyEntry && f.pose.age<duration(f.scene)?float(f.pose.age):-1;
     bloomAge=wilis() && f.scene==Scene::WilisBloom && f.pose.age<duration(f.scene)?float(f.pose.age):-1;
@@ -2206,10 +2345,32 @@ void Model::draw(Gdiplus::Graphics& g,const Rig& base,const Frame& f,float px,un
         flight.slide=blend(flight.slide,exitFlight.slide,tulipExit);
         flight.zoom=blend(flight.zoom,exitFlight.zoom,tulipExit);
     }
+    playSmile=f.playPose.smile*f.playPose.weight;
+    if(f.playPose.weight>0){
+        playBody(f.playPose,r);
+        if(tulip())tulipBasketWeight=r.caseScale;
+    }
     if(live){
         displayedRig=r;wasSeated=r.seat>0;
-        wasReacting=f.scene==Scene::Idle && f.reaction!=touch::Sample{};
+        wasReacting=f.scene==Scene::Idle && (f.reaction!=touch::Sample{} || f.playPose.weight>0);
     }
+    if(meeting){
+        float weight=std::abs(meeting->turn);
+        r.yaw=blend(r.yaw,meeting->turn<0?-70.f:70.f,weight*(1-r.gait.weight));
+        r.caseScale*=1-smooth(weight*1.65f);
+        if(tulip())tulipBasketWeight=r.caseScale;
+        r.gait.chest*=.65f;
+        r.nod-=.21f*weight;
+        if(familyPose){
+            Rig from=r;
+            familyBody(r);
+            float t=meeting->pose;
+            for(auto member:{&Rig::yaw,&Rig::twist,&Rig::amount,&Rig::skirt,&Rig::tilt,&Rig::nod,
+                             &Rig::breath,&Rig::look,&Rig::leanBack})r.*member=blend(from.*member,r.*member,t);
+            r.belt=mix(from.belt,r.belt,t);
+            r.chin=mix(from.chin,r.chin,t);
+        }
+    }else if(familyPose)familyBody(r);
     turn=Rotation(r.yaw);
     stageTime=f.scene==Scene::Still?0.f:float(std::fmod(f.pose.time,7200.));
     if(nymph()){
@@ -2243,6 +2404,7 @@ void Model::draw(Gdiplus::Graphics& g,const Rig& base,const Frame& f,float px,un
         shift=shift+V{484,938}*(scale*(1-zoom));
         scale*=zoom;
     }
+    if(familyPose)familyView(false);
     giftRadius=0;
     if(r.seat>0) {
         // Unfold a wooden garden stool under her as she bends her knees.
@@ -2267,7 +2429,7 @@ void Model::draw(Gdiplus::Graphics& g,const Rig& base,const Frame& f,float px,un
     }
     legs(r,f);
     seatDrop=r.lowering/ratio;
-    outfit(r);
+    outfit(r,f.playPose.weight*f.playPose.bend);
     seatDrop=0;
     head(r);
     faceCenter=screen(local(r.chin,26)+P{0,-44,0});

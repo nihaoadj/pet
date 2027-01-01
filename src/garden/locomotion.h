@@ -21,7 +21,7 @@ struct Gait {
     Footstep foot[2];
     float weight=0,angle=0,drop=0,bank=0,sway=0,pelvisYaw=0;
     float swing=0,trail=0,chest=0,turn=0,duck=0;
-    bool run=false;
+    bool run=false,freeHands=false;
 };
 
 namespace gait {
@@ -37,7 +37,14 @@ constexpr float cycle(bool run) {return run?.80f:1.04f;}
 constexpr float contact(bool run) {return run?.26f:.605f;}
 constexpr float view(bool run) {return run?72.f:64.f;}
 constexpr double speed(bool run) {return run?1.64:.36;}
+constexpr float chaseScale=.84f;
+constexpr float jogScale=.68f;
 constexpr double length(bool run) {return run?1.65:3.15;}
+
+// Limit the approach speed by the distance needed to stop at the target.
+inline float brakingSpeed(float limit,float accel,float distance) {
+    return std::min(limit,std::sqrt(2*accel*std::abs(distance)));
+}
 
 // Integrate the speed envelope exactly. Window displacement can be
 // evaluated at any two times, including across dropped timer intervals.
@@ -123,16 +130,14 @@ inline AnkleKey flight(float p,float stride,float scale) {
             curve(a.pitch,b.pitch,a.dp,b.dp),0,0,0};
 }
 
-inline Gait pose(bool run,float age,float scale=1.f) {
+// A free chase advances by distance, a timed action by age. Both use
+// the same ground contacts, toe roll and opposing arm swing.
+inline Gait sample(bool run,float phase,float scale,float weight) {
     constexpr float tau=6.28318530718f;
     Gait g;
     g.run=run;
-    float fade=run?.255f:.31f;
-    float t=std::clamp(std::min(age,float(length(run))-age)/fade,0.f,1.f);
-    // Zero entry and exit acceleration while the legs turn under the hip.
-    g.weight=run?std::clamp(t*t*t*(10+t*(-15+6*t)),0.f,1.f):ramp(t);
+    g.weight=weight;
     const float stance=contact(run);
-    const float phase=(age-float(length(run))*.5f)/cycle(run)+(run?.12f:stance*.5f);
     const float stride=scale*float(speed(run))*cycle(run)*canvas/(modelScale*std::sin(view(run)*radians));
     g.angle=view(run);
     // The loaded knee yields beneath the pelvis. The head and carried
@@ -178,8 +183,8 @@ inline Gait pose(bool run,float age,float scale=1.f) {
         float fold=ramp(u/.31f)*(1-ramp((u-.31f)/.50f));
         f.pitch=heel-push+33.f*ramp((u-.28f)/.64f)-10.f*fold;
         float rise=ramp(u/.33f)*(1-ramp((u-.33f)/.67f));
-        f.clearance=12.f*rise;
-        f.pinZ=f.pitch>0?-8.f:34.f;
+        f.clearance=16.f*rise;
+        f.pinZ=u>0?34.f-42.f*ramp((u-.51f)/.34f):(f.pitch>0?-8.f:34.f);
         float angle=f.pitch*radians;
         float height=ankleHeight*std::cos(angle)-f.pinZ*std::sin(angle);
         f.jointY=floorY-height-f.clearance;
@@ -195,6 +200,15 @@ inline Gait pose(bool run,float age,float scale=1.f) {
     }
     for(auto& f:g.foot)solveKnee(f,hipY+g.drop);
     return g;
+}
+
+inline Gait pose(bool run,float age,float scale=1.f) {
+    const float fade=run?.255f:.31f;
+    float t=std::clamp(std::min(age,float(length(run))-age)/fade,0.f,1.f);
+    // Zero entry and exit acceleration while the legs turn under the hip.
+    float weight=std::clamp(t*t*t*(10+t*(-15+6*t)),0.f,1.f);
+    float phase=(age-float(length(run))*.5f)/cycle(run)+(run?.12f:contact(run)*.5f);
+    return sample(run,phase,scale,weight);
 }
 } // namespace gait
 } // namespace garden

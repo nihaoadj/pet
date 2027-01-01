@@ -44,22 +44,38 @@ build\garden_preview.exe kitty || goto fail
 build\garden_preview.exe wilis || goto fail
 build\garden_preview.exe chuqing || goto fail
 build\garden_preview.exe tulip || goto fail
+build\garden_preview.exe leo || goto fail
+cl %FLAGS% tools\garden_family.cpp %GARDEN_OBJS% /Febuild\garden_family.exe gdiplus.lib ole32.lib || goto fail
+build\garden_family.exe || goto fail
+if /i "%~2"=="family" (
+  for %%f in (ffmpeg.exe) do set "FFMPEG=%%~$PATH:f"
+  goto family
+)
 cl %FLAGS% tools\garden_feeding.cpp %GARDEN_OBJS% /Febuild\garden_feeding.exe %GARDEN_LIBS% || goto fail
 build\garden_feeding.exe || goto fail
 build\garden_feeding.exe snacks || goto fail
 build\garden_feeding.exe cakes || goto fail
 cl %FLAGS% tools\garden_study.cpp %GARDEN_OBJS% /Febuild\garden_study.exe %GARDEN_LIBS% || goto fail
 build\garden_study.exe || goto fail
+if /i "%~2"=="play" (
+  for %%f in (ffmpeg.exe) do set "FFMPEG=%%~$PATH:f"
+  goto play
+)
 if /i "%~2"=="study" (
   for %%f in (ffmpeg.exe) do set "FFMPEG=%%~$PATH:f"
   goto study
 )
 if /i "%~2"=="art" goto done
+build\garden_family.exe check || goto fail
 if /i "%~2"=="preview" (
   if not defined FFMPEG goto fail
+  call :family_movie || goto fail
+  build\garden_preview.exe leo reel | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 960x600 -r 30 -i - -an -c:v libx264 -threads 4 -preset fast -crf 14 -pix_fmt yuv420p -movflags +faststart build\gardener-leo.mp4 || goto fail
   cl %FLAGS% tools\garden_touch.cpp %GARDEN_OBJS% /Febuild\garden_touch.exe %GARDEN_LIBS% || goto fail
   build\garden_touch.exe poses || goto fail
   build\garden_touch.exe demo || goto fail
+  build\garden_touch.exe guide || goto fail
+  build\garden_touch.exe guide-reel | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 960x392 -r 60 -i - -an -c:v libx264 -threads 4 -preset fast -crf 13 -pix_fmt yuv420p -movflags +faststart build\gardener-guide.mp4 || goto fail
   build\garden_touch.exe reel | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 960x504 -r 60 -i - -an -c:v libx264 -threads 4 -preset fast -crf 13 -pix_fmt yuv420p -movflags +faststart build\gardener-touch.mp4 || goto fail
   build\garden_feeding.exe reel | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 800x800 -r 60 -i - -an -c:v libx264 -threads 4 -preset fast -crf 15 -pix_fmt yuv420p -movflags +faststart build\gardener-feeding.mp4 || goto fail
   build\garden_feeding.exe sharing | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 768x432 -r 60 -i - -an -c:v libx264 -threads 4 -preset fast -crf 14 -pix_fmt yuv420p -movflags +faststart build\gardener-serving.mp4 || goto fail
@@ -95,7 +111,7 @@ cl %FLAGS% tests\garden_roster_tests.cpp /Febuild\garden_roster_tests.exe user32
 build\garden_roster_tests.exe || goto fail
 cl %FLAGS% tests\garden_tests.cpp %GARDEN_OBJS% /Febuild\garden_tests.exe gdiplus.lib || goto fail
 build\garden_tests.exe || goto fail
-for %%t in (menu companion archive company dispatch tray journal study update) do (
+for %%t in (menu companion archive company dispatch play tray journal study dialogue update) do (
   cl %FLAGS% tests\garden_%%t_tests.cpp /Febuild\garden_%%t_tests.exe %GARDEN_LIBS% || goto fail
   build\garden_%%t_tests.exe || goto fail
 )
@@ -106,6 +122,26 @@ build\garden_feeding_tests.exe || goto fail
 cl %FLAGS% tests\garden_desktop_tests.cpp %GARDEN_OBJS% build\garden.res /Febuild\garden_desktop_tests.exe %GARDEN_LIBS% /link /SUBSYSTEM:CONSOLE || goto fail
 cl %FLAGS% src\garden\garden_main.cpp %GARDEN_OBJS% build\garden.res /Febuild\Gardener.exe %GARDEN_LIBS% /link /SUBSYSTEM:WINDOWS /MANIFEST:NO || goto fail
 if /i not "%~2"=="stage" copy /y build\Gardener.exe dist\Gardener.exe >nul || goto fail
+goto done
+:family
+build\garden_family.exe check || goto fail
+call :family_movie || goto fail
+goto done
+:family_movie
+if not defined FFMPEG exit /b 1
+build\garden_family.exe approach | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 944x424 -r 60 -i - -an -c:v libx264 -threads 4 -preset fast -crf 14 -pix_fmt yuv420p -movflags +faststart build\gardener-hug-approach.mp4 || exit /b 1
+build\garden_family.exe approach right | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 944x424 -r 60 -i - -an -c:v libx264 -threads 4 -preset fast -crf 14 -pix_fmt yuv420p -movflags +faststart build\gardener-hug-right.mp4 || exit /b 1
+build\garden_family.exe movie | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 608x608 -r 60 -i - -an -c:v libx264 -threads 4 -preset fast -crf 14 -pix_fmt yuv420p -movflags +faststart build\gardener-hug.mp4 || exit /b 1
+exit /b 0
+:play
+if not defined FFMPEG goto fail
+rc /nologo /fobuild\garden.res resources\garden.rc || goto fail
+cl %FLAGS% tools\garden_play.cpp %GARDEN_OBJS% build\garden.res /Febuild\garden_play.exe %GARDEN_LIBS% /link /SUBSYSTEM:CONSOLE || goto fail
+build\garden_play.exe || goto fail
+build\garden_play.exe movie | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 960x504 -r 60 -i - -an -c:v libx264 -threads 4 -preset fast -crf 14 -pix_fmt yuv420p -movflags +faststart build\gardener-play.mp4 || goto fail
+cl %FLAGS% tools\garden_gait.cpp %GARDEN_OBJS% build\garden.res /Febuild\garden_gait.exe %GARDEN_LIBS% /link /SUBSYSTEM:CONSOLE || goto fail
+build\garden_gait.exe || goto fail
+build\garden_gait.exe movie | "%FFMPEG%" -v error -y -f rawvideo -pix_fmt bgra -s 944x292 -r 60 -i - -an -c:v libx264 -threads 4 -preset fast -crf 14 -pix_fmt yuv420p -movflags +faststart build\gardener-gait.mp4 || goto fail
 goto done
 :study
 if not defined FFMPEG goto fail

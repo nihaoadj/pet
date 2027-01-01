@@ -32,6 +32,7 @@
     int actStage=0;
     touch::Hit pressedPart{};
     touch::Gesture reaction{};
+    HandGuide guide{};
     touch::Sequence touches{};
     touch::Voice replies{};
     bool touchLocked=false,quiet=false,wasReader=false,giftHover=false;
@@ -40,17 +41,22 @@
     Status external=Status::Idle;
     double externalUntil=0;
     bool celebrate=false;
-    bool hasFocus() const {return shared && shared->remaining>0;}
+    bool hasFocus() const {return !garden.isLeo() && shared && shared->remaining>0;}
     bool reading() const {
         return !garden.asleep() && hasFocus() && !shared->session.rest && shared->people[slot].readable &&
                shared->session.jobs[slot]!=study::None;
     }
     bool onDesk() const {return !hidden && !pass && !surface.artist.custom();}
+    bool familyReady() const {
+        return onDesk() && garden.scene==Scene::Idle && !down && !modal && !quiet && !act.id &&
+            !plate.id && !pending.number && !settling && !reaction.active() && !journal.visible() &&
+            !speech.active() && !news.visible() && !(shared && shared->remaining>0);
+    }
     void report(){
         if(!port || !ready)return;
         companion::Presence p;
-        p.awake=!hidden && !surface.artist.custom() && !garden.asleep() && garden.scene!=Scene::Still;
-        p.roam=pet.roam;
+        p.awake=!garden.isLeo() && !hidden && !surface.artist.custom() && !garden.asleep() && garden.scene!=Scene::Still;
+        p.roam=!garden.isLeo() && pet.roam;
         p.costume=prefs.costume;
         p.working=external!=Status::Idle && externalUntil>secondsNow();
         const bool entry=costumeScene(garden.scene);
@@ -59,8 +65,10 @@
         p.ready=p.readable && !down && !modal && !plate.id && !pending.number && !act.id && !reading()
              && garden.scene==Scene::Idle && !p.working;
         p.free=p.ready && !reaction.active() && !quiet && !journal.visible() && !speech.active() && !news.visible();
-        if(p.ready){
-            p.x=int(pet.x)+size/2;p.y=pet.y+size/2;p.size=size;
+        const bool family=familyReady() && !p.working;
+        p.hugReady=family && !quick.visible();
+        if(p.ready || family){
+            p.x=int(std::round(pet.x))+size/2;p.y=pet.y+size/2;p.size=size;
             p.monitor=reported.size && reported.x==p.x && reported.y==p.y?reported.monitor:
                 uintptr_t(MonitorFromPoint({p.x,p.y},MONITOR_DEFAULTTONEAREST));
         }
@@ -156,12 +164,14 @@
             celebrate=false;
         }
     }
+#include "play_app.inl"
     void reply(Feedback result){
-        if(act.id)port->send({Request::Response,act.id,int(result)});
+        sendReply(act.id,result);
     }
     void stopAct(bool cancel=true){
         if(!act.id)return;
-        if(cancel)reply(Feedback::Abort);
+        if(cancel || (act.milestone && act.started && !stage.shown))reply(Feedback::Abort);
+        if(playing())endPlay();
         if(act.started){garden.play(Scene::Idle);speech.hide();}
         act={};giftHover=false;
     }
@@ -221,7 +231,7 @@
         reply(Feedback::Shown);
     }
     void animateAct(double dt){
-        if(!act.started)return;
+        if(!act.started || playing())return;
         stageAge+=dt;
         if((actStage==1 || actStage==2) && garden.scene==Scene::Idle){nextStage();return;}
         if(actStage!=3)return;
@@ -317,14 +327,21 @@
         std::vector<companion::Notice> messages;
         auto v=port->receive(messages);
         bool repaint=!messages.empty();
+        const bool games=quick.current()==interaction::Playroom;
+        const bool familyPage=hasHugButton(quick.current());
         // Position-only updates from other walking pets need no panel redraw.
         bool updatePanel=quick.visible() && (repaint || (v && v!=shared &&
             (!shared || v->state!=shared->state || v->day!=shared->day || v->ids!=shared->ids ||
+             ((games || familyPage) &&
+              (v->playBusy!=shared->playBusy || v->people[slot].free!=shared->people[slot].free ||
+               (familyPage && (v->partner(int(slot))!=shared->partner(int(slot)) ||
+                v->familyCostume(int(slot))!=shared->familyCostume(int(slot)))))) ||
              v->session.id!=shared->session.id || v->session.paused!=shared->session.paused ||
              v->session.minutes!=shared->session.minutes || v->reader!=shared->reader ||
-             (v->remaining>0)!=hasFocus() || v->people[slot].readable!=shared->people[slot].readable)));
-        bool bloom=updatePanel && v && shared && v->state->level!=shared->state->level;
-        if(v && v!=shared){
+             (v->remaining>0)!=(shared->remaining>0) || v->people[slot].readable!=shared->people[slot].readable)));
+        bool bloom=!garden.isLeo() && updatePanel && v && shared && v->state->level!=shared->state->level;
+        if(garden.isLeo())shared=std::move(v);
+        else if(v && v!=shared){
             const bool wasQuiet=quiet;
             shared=std::move(v);
             auto& s=*shared->state;
@@ -332,7 +349,8 @@
                 snacks.satiety!=s.satiety || snacks.reserved!=shared->reserved ||
                 snacks.recipe!=s.recipe || snacks.favoriteFood!=s.favored || snacks.favoriteRecipe!=s.favoredRecipe;
             for(int i=0;i<8;++i){
-                auto name=shared->ids[i]?roleNames[costumeIndex(shared->people[i].costume)]:L"";
+                auto name=shared->ids[i] && !isLeo(shared->people[i].costume)?
+                    roleNames[costumeIndex(shared->people[i].costume)]:L"";
                 if(snacks.names[i]!=name){snacks.names[i]=name;trayChanged=true;}
             }
             if(trayChanged){
@@ -349,6 +367,7 @@
         }
         for(auto& n:messages){
             using Effect=companion::Effect;
+            if(garden.isLeo() && n.encounter.mode!=play::Mode::Hug && n.effect!=Effect::PlayRefused)continue;
             switch(n.effect){
             case Effect::Begin:admit(n);break;
             case Effect::Hunger:
@@ -381,14 +400,34 @@
                 }
                 break;
             case Effect::Invite:
-                if(!reported.free || down || modal || hidden || plate.id || act.id || garden.scene!=Scene::Idle)
-                    port->send({Request::Response,n.id,int(Feedback::Abort)});
+                if((n.encounter.mode==play::Mode::Hug?!reported.canHug():!reported.free) ||
+                   down || modal || !onDesk() || plate.id || act.id || hasFocus() ||
+                   (n.encounter.mode!=play::Mode::None && quick.visible()) || garden.scene!=Scene::Idle)
+                    sendReply(n.id,Feedback::Abort);
                 else {act=n.encounter;reply(Feedback::Ready);}
                 break;
             case Effect::Perform:
-                if(n.id==act.id && !down && !hidden && !modal && !plate.id && garden.scene==Scene::Idle){
-                    act=n.encounter;actStage=0;nextStage();
-                }else port->send({Request::Response,n.id,int(Feedback::Abort)});
+                if(n.id==act.id && !down && onDesk() && !modal && !plate.id && !hasFocus() &&
+                   (n.encounter.mode!=play::Mode::Hug || !quick.visible()) && garden.scene==Scene::Idle){
+                    act=n.encounter;actStage=0;
+                    if(playing())startPlay();
+                    else nextStage();
+                }else sendReply(n.id,Feedback::Abort);
+                break;
+            case Effect::Handoff:
+                if(n.id==act.id && inHug() && act.second==int(slot)){
+                    ShowWindow(hwnd,SW_HIDE);
+                    reply(Feedback::Done);
+                }
+                if(n.id==act.id && act.mode==play::Mode::Flower){
+                    act=n.encounter;
+                    for(int i:{0,1})stage.grip[i]={float(act.grips[i].x),float(act.grips[i].y)};
+                }
+                break;
+            case Effect::PlayRefused:
+                if(onDesk() && !act.id)speech.say(hwnd,n.value==4?L"等我们都空闲了再抱抱吧。":
+                    n.value==3?L"请让一位空闲的同伴靠近我。":
+                    n.value==1?L"专注结束后再玩吧。":L"等我空下来再一起玩吧。");
                 break;
             case Effect::End:
                 if(n.id==act.id)stopAct(false);
@@ -407,8 +446,16 @@
         if(!onDesk() || !GetWindowRect(hwnd,&bounds))return {};
         return surface.artist.target(float(pt.x-bounds.left)/size,float(pt.y-bounds.top)/size);
     }
+    void finishGuide(){
+        if(!guide.moved)return;
+        // A long lead must not consume the idle pause after landing.
+        if(garden.scene==Scene::Idle)pet.pose.age=0;
+        SetTimer(hwnd,persist,650,nullptr);
+        guide.moved=false;
+    }
     void clearTouch(){
         // Cancelling a pose must not turn its captured press into a drag.
+        finishGuide();guide={};
         centerDue=0;reaction={};pressedPart={};replies.cancel();
     }
     bool touchBlocked() const {
@@ -416,6 +463,7 @@
                garden.frame().feedingNow() || garden.scene==Scene::Jump || garden.scene==Scene::Land;
     }
     void armTouch(){
+        guide={};
         if(centerDue)clearTouch();
         heldAt=secondsNow();touchLocked=false;replies.cancel();
         if(reaction.action==touch::Invite && replies.promptVisible(heldAt))speech.hide();
@@ -446,6 +494,7 @@
         }
         if(twice && now-giftClick<GetDoubleClickTime()*.001)return true;
         const bool wasHeld=touchLocked;
+        finishGuide();
         touchLocked=false;
         if(wasHeld && !pressedPart.canHold())return true;
         if(cancel){reaction.end(now);replies.cancel();return true;}
@@ -488,7 +537,10 @@
         }
         reaction.tick(now);
         previewTouch();
-        if(reaction.continuous()){
+        if(reaction.action==touch::Hold || guide.step.weight>0){
+            guide.advance(reaction,float(dt),pt.x-press.x-(pet.x-origin.x),pt.y-press.y,
+                          pet.x,size,area.left,std::max(area.left,area.right-size));
+        }else if(reaction.continuous()){
             const float scale=float(canvas)/size;
             reaction.follow((pt.x-press.x)*scale,(pt.y-press.y)*scale,float(dt));
         }
@@ -541,36 +593,21 @@
         updateGesture(dt,pt);
         const bool eat=garden.scene==Scene::Eat;
         bool roam=pet.roam;
-        if(quiet || act.id || plate.id || news.visible() || down || reaction.active())pet.roam=false;
+        if(quiet || act.id || settling>0 || plate.id || news.visible() || down || reaction.active() ||
+           chatting() || (quick.visible() && quick.current()==interaction::Stage))pet.roam=false;
         if(!down || dragged || reaction.active() || reading() || garden.student.diary || plate.id){
             garden.tick(dt,area,size,(pt.x-pet.x-size*.5)/size,(pt.y-pet.y-size*.5)/size);
         }
         pet.roam=roam;
+        playChatMotion();
         if(eat)consume();
         animateAct(dt);
+        advancePlay(dt,pt);
     }
     void hungerLine(){
         speech.say(hwnd,shared->state->satiety<10?L"肚子咕噜噜，等你有空一起吃点吧。":
             L"有点饿啦，要不要一起吃点心？");
     }
-    void rememberOrTalk(){
-        const auto now=secondsNow();
-        if(affection>=0 && affectUntil>now){
-            speech.say(hwnd,touch::recall[affection][touches.next()%3]);affectUntil=0;return;
-        }
-        if(shared && garden.status==Status::Idle && !plate.id && !shared->reserved && !lastRecall &&
-           appetite(shared->state->satiety)==Appetite::Hungry){
-            hungerLine();lastRecall=true;return;
-        }
-        if(shared && garden.status==Status::Idle && !shared->state->days.empty() && !lastRecall){
-            const auto& d=shared->state->days.front();
-            std::wstring line=d.day==shared->day?L"记得吗？":L"我还记得，";
-            line+=companion::memory(d.entries.front());
-            speech.say(hwnd,line.c_str());lastRecall=true;return;
-        }
-        lastRecall=false;speech.say(hwnd,garden.say());
-    }
-    bool lastRecall=false;
     static constexpr int minutesList[]{15,25,45,60};
     void companyMenu(HMENU root){
         if(!shared)return;
@@ -649,7 +686,7 @@
             port->send({id==Care?Request::Care:Request::Social});return true;
         }
         if(id==Feed && plate.id){speech.say(hwnd,L"等我吃完手里这份吧。");return true;}
-        if(id==Feed || id==Import || id==Original || id==Hide || id==Home || id==Talk || id==Nap ||
+        if(id==Feed || id==Import || id==Original || id==Hide || id==Home || id==Nap ||
            id==Pass || id==ReplayEntry || id==PlayBreeze || id==PlayChase || id==PlayIdolBloom ||
            id==PlaySwing || id==PlayWard || (id>=Classic && id<=Tulip) || (id>=Move && id<Zoom)){
             interrupt();

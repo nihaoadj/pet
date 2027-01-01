@@ -47,6 +47,46 @@ void routes(){
     voice.queue(rng,Hold,Hand,7,0);assert(voice.pop(7)!=first);
     voice.queue(rng,Clap,Hand,20,0);assert(!voice.pop(21));
 }
+void guiding(){
+    using namespace garden;
+    for(int n:{84,168,252,336})for(int hz:{30,60,120}){
+        HandGuide lead;
+        Gesture hand;
+        hand.hold({Hand,1,125,86},0);
+        double x=-2*n;
+        const float dt=1.f/hz;
+        auto tick=[&](double pointer){
+            lead.advance(hand,dt,pointer*n-x,-.145*n,x,n,-4*n,2*n);
+            assert(x>=-4*n && x<=2*n);
+            assert(lead.step.weight>=0 && lead.step.weight<=1);
+        };
+        for(int k=0;k<hz;++k)tick(-2+.14*std::sin(7*k*dt));
+        for(int k=0;k<hz/8;++k)tick(5);
+        for(int k=0;k<hz/8;++k)tick(-8);
+        assert(x==-2*n && !lead.moved);
+        bool walked=false,ran=false;
+        for(int k=0;k<4*hz;++k){
+            const double before=x;
+            tick(.5);
+            assert(x>=before && x-before<1.2*n*dt);
+            if(lead.step.weight==1){
+                walked|=lead.step.jog<.01f;
+                ran|=lead.step.jog>.95f;
+            }
+        }
+        assert(walked && ran && !lead.walking && lead.step.weight==0);
+        assert(std::abs(x/n-(.5+125./canvas-.222))<.001);
+        for(int k=0;k<3*hz;++k)tick(-1);
+        assert(lead.step.weight==0 && std::abs(hand.hit.x+hand.dx+.04f*canvas)<1);
+        for(int k=0;k<hz*6;++k)tick(-12);
+        assert(x==-4*n && lead.step.weight==0);
+        for(int k=0;k<hz;++k)tick(5);
+        double release=x;
+        hand.end(1);
+        for(int k=0;k<hz;++k)tick(15);
+        assert(release>-4*n && x==release && lead.step.weight==0);
+    }
+}
 void bodyTaps(){
     using namespace garden;
     assert((Hit{Coat,1,6,37}.center()));
@@ -143,8 +183,8 @@ void motion(){
     for(auto skin:costumes){
         Model model;model.init(reference);model.live=true;model.detailMap=flat.data();
         PixelArt style;style.skin=skin;
-        auto palm=[&](Sample sample,float t){
-            Frame f;f.pose.age=f.pose.time=t;f.reaction=sample;
+        auto palm=[&](Sample sample,float t,GuidedStep step=GuidedStep{}){
+            Frame f;f.pose.age=f.pose.time=t;f.reaction=sample;f.guided=step;
             style.begin(168);
             model.draw(g,solve(f),f,float(style.resolution()),style.source.data(),{},&style);
             return model.grip[1];
@@ -220,6 +260,29 @@ void motion(){
         // a costume's prop. Once raised, palm and forearm share an axis.
         assert(maxBend<1 && maxFlex<75 && maxFold<132);
         assert(maxJoint<30 && minLength>38);
+        // Use the rendered skeleton: the moving shoulder changes its depth
+        // on both turns, while the fingers still have to follow the wrist.
+        HandGuide lead;
+        double x=0;
+        held.hold(hand,6);
+        previous=model.freeArm();maxJoint=maxBend=maxFlex=maxFold=0;
+        float maxJump=0;
+        prev=palm({},6);
+        for(int k=0;k<196;++k){
+            const float now=6+k/60.f;
+            if(k==168)held.end(now);
+            double pointer=k<21?0:k<81?500:-500;
+            lead.advance(held,1/60.f,pointer-x,-28,x,168,-800,800);
+            auto sample=held.sample(now);
+            V next=palm(sample,now,lead.step);
+            checkArm(sample);
+            assert(std::isfinite(next.x) && std::isfinite(next.y));
+            maxJump=std::max(maxJump,(next-prev).length()*168/canvas);
+            prev=next;
+        }
+        std::printf("  guide: palm %.2f px, wrist %.2f, elbow %.2f, joint %.2f, shortest %.2f\n",
+                    maxJump,maxBend,maxFold,maxJoint,minLength);
+        assert(maxBend<1 && maxFold<132 && minLength>38 && maxJump<8);
         if(skin!=Costume::Classic)continue;
         Gesture sequence;
         sequence.change(Invite,hand,2,.17f);
@@ -237,6 +300,73 @@ void motion(){
     std::printf("168px: max held palm error %.2f px, max raised palm step %.2f px at 60 Hz\n",
                 maxError*168/canvas,maxStep*168/canvas);
     assert(maxStep<32);
+}
+void playPalms(garden::Painter& artist,int n){
+    using namespace garden;
+    using namespace Gdiplus;
+    std::vector<unsigned> image(n*n);
+    Bitmap bmp(n,n,n*4,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(image.data()));
+    Graphics g(&bmp);
+    g.TranslateTransform(.37f,-.41f);
+    g.ScaleTransform(float(n)/canvas,float(n)/canvas);
+    Frame f;f.live=true;f.pose.age=f.pose.time=.78;
+    auto& pose=f.playPose;
+    auto draw=[&]{artist.draw(g,f,image.data());return artist.palms();};
+    auto check=[&](int i,play::Point palm){
+        assert(std::abs((palm.x-pose.hand[i].x)*n-.37f)<.15f);
+        assert(std::abs((palm.y-pose.hand[i].y)*n+.41f)<.15f);
+        auto h=artist.target(palm.x,palm.y);
+        assert(h.part==Hand && h.side==(i?1:-1));
+        assert(image[int(palm.y*n)*n+int(palm.x*n)]>>24);
+    };
+    draw();
+    const auto idle=image;
+    pose.prop=play::Prop::Strawberry;
+    draw();assert(idle==image);
+    pose.weight=1;pose.close[0]=pose.close[1]=1;
+    pose.appear=0;
+    auto fists=draw();
+    for(int i=0;i<2;++i)check(i,fists.hand[i]);
+    const auto hidden=image;
+    pose.side=1;
+    draw();assert(hidden==image);
+    for(int i=0;i<2;++i){
+        pose.side=i;pose.close[i]=0;pose.appear=0;
+        auto palm=draw().hand[i];check(i,palm);
+        auto open=image;assert(open!=hidden);
+        pose.appear=1;
+        draw();
+        int changed=0;
+        for(int y=0;y<n;++y)for(int x=0;x<n;++x)if(image[y*n+x]!=open[y*n+x]){
+            assert(std::abs(x+.5f-palm.x*n)<n*.06f);
+            assert(y+.5f<(palm.y+.02f)*n && y+.5f>(palm.y-.11f)*n);
+            ++changed;
+        }
+        assert(changed>=4);
+        pose.close[i]=1;
+    }
+    pose.prop=play::Prop::Basket;
+    for(float dx:{-.06f,.06f}){
+        pose.hand[0]={.39f+dx,.50f};pose.hand[1]={.61f+dx,.50f};
+        auto basket=draw();
+        for(int i=0;i<2;++i)check(i,basket.hand[i]);
+    }
+    pose.prop=play::Prop::None;
+    pose.hand[0]={.30f,.445f};pose.hand[1]={.70f,.445f};
+    auto exchange=draw();
+    for(int i=0;i<2;++i)check(i,exchange.hand[i]);
+    pose.prop=play::Prop::Ball;pose.bend=1;pose.chase=true;
+    for(int i=0;i<2;++i){
+        pose.side=i;pose.gaze=i?.55f:-.55f;
+        pose.hand[i]={i?.68f:.32f,.90f};
+        const auto point=draw().hand[i];
+        assert(std::hypot(point.x-pose.hand[i].x,point.y-.90f)<.013f);
+        auto color=image[int(point.y*n)*n+int(point.x*n)];
+        assert((color>>24) && ((color>>8)&255)>80);
+        pose.hand[i]={i?.69f:.31f,.65f};
+    }
+    pose.weight=0;
+    draw();assert(idle==image);
 }
 void pixels(garden::Painter& artist,int n,int index){
     using namespace Gdiplus;
@@ -277,11 +407,12 @@ void pixels(garden::Painter& artist,int n,int index){
         if(!palm)std::fprintf(stderr,"missing palm skin=%d size=%d\n",index,n);
         assert(palm>0);
     }
+    playPalms(artist,n);
 }
 }
 int main(){
     _set_error_mode(_OUT_TO_STDERR);_set_abort_behavior(0,_WRITE_ABORT_MSG|_CALL_REPORTFAULT);
-    routes();gestures();bodyTaps();
+    routes();gestures();bodyTaps();guiding();
     Gdiplus::GdiplusStartupInput input;ULONG_PTR token{};
     assert(Gdiplus::GdiplusStartup(&token,&input,nullptr)==Gdiplus::Ok);
     motion();
@@ -291,5 +422,5 @@ int main(){
         for(int n:{84,168,252,336})for(int i=0;i<garden::costumeCount;++i)pixels(artist,n,i);
     }
     Gdiplus::GdiplusShutdown(token);
-    std::puts("PASS: six regions, 18 taps, 136 lines, gesture blends and visible palms across 7 skins x 4 sizes");
+    std::puts("PASS: six regions, 18 taps, 136 lines, gesture blends, fists, berry, basket, handoff and pickup across 7 skins x 4 sizes");
 }

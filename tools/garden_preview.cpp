@@ -12,6 +12,80 @@ namespace {
 const CLSID png={0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
 #include "icon.h"
 #include "garden_icon.h"
+// Render through the desktop pixel path. Keeping the same canvas bottom
+// makes the relative size and planted feet easy to check next to Emma.
+bool leoPreview(Painter& artist,const char* mode) {
+    constexpr int w=960,h=600;
+    const bool movie=mode && !std::strcmp(mode,"reel");
+    Painter emma(L"resources/garden/emma.png");
+    emma.pixelStyle(true);emma.costume(Costume::Classic);
+    auto render=[](Painter& painter,Graphics& dest,int x,int y,int size,Frame f){
+        std::vector<unsigned> buf(size*size);
+        Bitmap square(size,size,4*size,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(buf.data()));
+        Graphics g(&square);
+        g.ScaleTransform(float(size)/canvas,float(size)/canvas);
+        painter.draw(g,f,buf.data());
+        dest.DrawImage(&square,x,y,size,size);
+    };
+    if(!movie){
+        Bitmap sprite(1008,1008,PixelFormat32bppPARGB);
+        Graphics ctx(&sprite);
+        render(artist,ctx,0,0,1008,{{},Scene::Still});
+        if(sprite.Save(L"build/garden-leo-stand.png",&png)!=Ok)return false;
+        constexpr int sizes[]{16,20,24,32,40,48,64,96,128,256};
+        if(!icon("build/garden-leo.ico",[&](Graphics& g,int n){
+            g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+            g.SetPixelOffsetMode(PixelOffsetModeHalf);
+            g.DrawImage(&sprite,Rect(0,0,n,n),398,38,225,225,UnitPixel);
+        },sizes))return false;
+        Bitmap poses(2016,1008,PixelFormat32bppPARGB);
+        Graphics sheet(&poses);
+        sheet.Clear(Color(0xfff4e9d6));
+        SolidBrush ink(Color(0xff25323a));
+        sheet.FillRectangle(&ink,0,504,2016,504);
+        for(int i=0;i<8;++i) {
+            Frame f{};f.pose.time=f.pose.age=i==1?.78:i==2?.96:i==3?.6:1.54;
+            f.pose.facing=i%2?1:-1;
+            f.scene=i<2?Scene::Idle:i==2?Scene::Nod:i==3?Scene::Carry:Scene::Walk;
+            if(i>=4)f.pose.age=i<6?.94:1.4;
+            if(i==3)f.pose.lean=.75;
+            render(artist,sheet,i%4*504,504*(i/4),504,f);
+        }
+        if(poses.Save(L"build/garden-leo-poses.png",&png)!=Ok)return false;
+        Bitmap sizesSheet(960,352,PixelFormat32bppPARGB);
+        Graphics samples(&sizesSheet);
+        samples.Clear(Color(0xfffff2d9));
+        samples.FillRectangle(&ink,480,0,480,352);
+        for(int i=0;i<4;++i) {
+            int n=i%2?210:158;
+            if(i>1)n=i==2?236:315;
+            render(artist,samples,120+240*i-n/2,332-n,n,{});
+        }
+        if(sizesSheet.Save(L"build/garden-leo-sizes.png",&png)!=Ok)return false;
+    }else _setmode(_fileno(stdout),_O_BINARY);
+    std::vector<unsigned> pixels(w*h);
+    Bitmap frame(w,h,4*w,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(pixels.data()));
+    for(int i=0;i<(movie?300:1);++i){
+        Graphics g(&frame);
+        g.Clear(Color(0xfff7edda));
+        SolidBrush dark(Color(0xff29383c)),pale(Color(0xffefe2cb));
+        g.FillRectangle(&dark,462,0,w-462,h);
+        g.FillRectangle(&dark,39,564,384,1);
+        g.FillRectangle(&pale,496,564,430,1);
+        Font font(L"Microsoft YaHei UI",17,FontStyleRegular,UnitPixel);
+        g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+        g.DrawString(L"厂长   /   里奥·贝克",-1,&font,PointF(39,17),&dark);
+        g.DrawString(L"同屏比例   /   经典园丁",-1,&font,PointF(496,17),&pale);
+        Frame f{};f.pose.time=f.pose.age=i/30.;
+        if(i>=180 && i<237){f.scene=Scene::Nod;f.pose.age-=6;}
+        render(artist,g,-16,41,540,f);
+        Frame right{};right.pose.time=i/30.;
+        render(emma,g,660,240,336,right);
+        render(artist,g,423,156,420,right);
+        if(movie && std::fwrite(pixels.data(),4,pixels.size(),stdout)!=pixels.size())return false;
+    }
+    return movie || frame.Save(L"build/gardener-leo.png",&png)==Ok;
+}
 bool pixelArt(Painter& artist,Costume skin) {
     const bool detailed=skin!=Costume::Classic,nymph=skin==Costume::Nymph;
     const bool wilis=skin==Costume::Wilis;
@@ -388,7 +462,10 @@ int main(int argc,char** argv) {
         bool wilis=argc>1 && !std::strcmp(argv[1],"wilis");
         bool qing=argc>1 && !std::strcmp(argv[1],"chuqing");
         bool tulip=argc>1 && !std::strcmp(argv[1],"tulip");
-        if(argc==1 || tulip || qing || wilis || idol || nymph || kitty || !std::strcmp(argv[1],"pixel")) {
+        if(argc>1 && !std::strcmp(argv[1],"leo")){
+            artist.pixelStyle(true);artist.costume(Costume::Leo);
+            ok=leoPreview(artist,argc>2?argv[2]:nullptr);
+        }else if(argc==1 || tulip || qing || wilis || idol || nymph || kitty || !std::strcmp(argv[1],"pixel")) {
             artist.pixelStyle(true);
             auto skin=tulip?Costume::Tulip:qing?Costume::Chuqing:wilis?Costume::Wilis:kitty?Costume::Kitty:nymph?Costume::Nymph:idol?Costume::Idol:Costume::Classic;
             artist.costume(skin);

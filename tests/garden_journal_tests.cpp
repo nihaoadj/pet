@@ -11,6 +11,11 @@ int main(int argc,char**){
                               L"维丽斯",L"初晴",L"旧装扮",L"郁金香之梦"};
     for(int id=0;id<int(std::size(expected));++id)assert(std::wstring(outfit(id))==expected[id]);
     assert(std::wstring(outfit(-1))==L"旧装扮");
+    assert(memory({Kind::Play,1,0,{0}}).find(L"草莓")!=std::wstring::npos);
+    assert(memory({Kind::Play,2,0,{1}}).find(L"花瓣雨")!=std::wstring::npos);
+    assert(memory({Kind::Play,3,0,{0,3}}).find(L"羽毛球")!=std::wstring::npos);
+    assert(memory({Kind::Milestone,3,0,{2}}).find(L"回忆册")!=std::wstring::npos);
+    assert(memory({Kind::Theatre,1,0,{0,0}}).find(L"花")!=std::wstring::npos);
     HDESK desktop=nullptr;
     if(argc>1){
         auto name=std::wstring(L"Garden.Journal.Test.")+std::to_wstring(GetCurrentProcessId());
@@ -44,10 +49,12 @@ int main(int argc,char**){
         assert(p.row==3);
         p.select(s,20818,120,95+summaryHeight);
         assert(p.detail && p.detail->recipe==47);
-        p.select(s,20818,195,16);
-        assert(!p.detail && p.row==3);
-        p.select(s,20818,196,16);
-        assert(!p.detail && p.row==3);
+        p.select(s,20818,134,16); // the title is not a control
+        assert(p.detail && p.row==3);
+        p.select(s,20818,25,16);
+        assert(!p.detail && p.date==20818 && p.row==3);
+        assert(Page::backHit(12,19) && Page::backHit(53,19));
+        assert(!Page::backHit(70,19) && !Page::backHit(24,38));
         p.select(s,20818,22,54+summaryHeight);
         assert(p.date==20816 && !p.row);
         p.select(s,20818,133,54+summaryHeight);
@@ -62,6 +69,7 @@ int main(int argc,char**){
             CLSID png{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
             assert(image.Save(path,&png)==Ok);
         };
+        s.satiety=100;
         preview(p,L"build/garden-journal.png",1.5f);
         p.detail=s.days.front().entries.back();
         preview(p,L"build/garden-journal-detail.png",1.f);
@@ -91,7 +99,16 @@ int main(int argc,char**){
                     SendMessageW(w,WM_LBUTTONUP,0,MAKELPARAM(22,MulDiv(55+summaryHeight,GetDpiForWindow(owner),96)));
                     assert(j.pageTurns()==turns+2);
                     j.update(std::make_shared<State>(s),20818);
-                    j.close();assert(!j.visible());
+                    const auto tap=[&](int x,int y){
+                        auto dpi=GetDpiForWindow(owner);
+                        SendMessageW(w,WM_LBUTTONUP,0,MAKELPARAM(MulDiv(x,dpi,96),MulDiv(y,dpi,96)));
+                    };
+                    tap(96,95+summaryHeight);
+                    assert(j.visible() && j.pageTurns()==turns+3);
+                    tap(18,19);
+                    assert(j.visible() && j.pageTurns()==turns+4);
+                    tap(40,19);
+                    assert(!j.visible());
                     if(!i)objects=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
                 }
                 assert(GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS)<=objects+2);

@@ -259,7 +259,11 @@ void Painter::costume(Costume skin) {
             }
             return pixels;
         };
-        if(skin==Costume::Classic) {
+        if(skin==Costume::Leo) {
+            static const auto atlas=readMap(120,Model::leoWidth,Model::leoHeight,L"resources/garden/leo.png");
+            if(atlas.empty())return;
+            art->model.detailMap=atlas.data();
+        } else if(skin==Costume::Classic) {
             static const auto atlas=[&] {
                 auto map=readMap(108,Model::classicWidth,Model::classicHeight,L"resources/garden/classic.png");
                 if(!map.empty())Model::prepareClassicMap(map);
@@ -322,9 +326,25 @@ void Painter::costume(Costume skin) {
     art->pixel->skin=skin;
 }
 
+bool Painter::embrace(Painter& father,unsigned* dib,int width,float seconds,bool fromRight,family::View camera){
+    if(!ready() || !father.ready() || !art->pixel || !father.art->pixel || !dib || width<1 ||
+        art->pixel->skin==Costume::Leo || father.art->pixel->skin!=Costume::Leo)return false;
+    return art->model.embrace(father.art->model,*art->pixel,*father.art->pixel,dib,width,seconds,fromRight,camera);
+}
+
+bool Painter::approach(unsigned* dib,const family::Step& step){
+    if(!ready() || !art->pixel || !dib || step.box.size<1)return false;
+    art->model.approach(*art->pixel,dib,step);
+    return true;
+}
+
 float Painter::studyTop() const {return (49+art->seatOffset)/canvas;}
 int Painter::contact(float x,float y) const {
     return custom()?-1:art->model.contact(x,y);
+}
+
+play::Palms Painter::palms() const {
+    return custom()?play::Palms{}:art->model.palms;
 }
 
 touch::Hit Painter::target(float x,float y) const {
@@ -338,7 +358,8 @@ touch::Hit Painter::target(float x,float y) const {
     const auto material=style.samples[std::min(n-1,int(y*n))*n+std::min(n-1,int(x*n))];
     const int legacy=m.contact(x,y);
     if(legacy==touch::Gift)return hit(touch::Gift,1);
-    const float left=(p-m.grip[0]).length(),right=(p-m.grip[1]).length();
+    auto distanceTo=[&](play::Point q){return V{x-q.x,y-q.y}.length()*canvas;};
+    const float left=distanceTo(m.palms.hand[0]),right=distanceTo(m.palms.hand[1]);
     const int hand=left<right?-1:1;
     const float distance=std::min(left,right);
     const int side=p.x<m.faceCenter.x?-1:1;
@@ -380,7 +401,7 @@ void Painter::draw(Graphics& g,const Frame& f,unsigned* dib) {
         // Exported pixel-art sheets use integer magnification. The 378 px
         // motion reel follows the same sampling as the desktop.
         if(!dib && width>672 && style.skin!=Costume::Wilis && style.skin!=Costume::Chuqing &&
-           style.skin!=Costume::Tulip)width=0;
+           style.skin!=Costume::Tulip && style.skin!=Costume::Leo)width=0;
     }
     style.begin(width);
     const int n=style.resolution();
@@ -418,7 +439,8 @@ void Painter::scene(Graphics& g,const Frame& f,unsigned* dib) {
     Matrix m;g.GetTransform(&m);
     F v[6]{};m.GetElements(v);
     F scale=std::hypot(v[0],v[1]);
-    const Rig r=solve(f);
+    const bool leo=art->pixel && art->pixel->skin==Costume::Leo;
+    const Rig r=leo?Rig{}:solve(f);
     art->seatOffset=r.lowering;
     art->asleep=r.nap.asleep;
     const auto s=f.scene;
@@ -430,7 +452,7 @@ void Painter::scene(Graphics& g,const Frame& f,unsigned* dib) {
     }
     art->model.live=art->pixel && f.live;
     art->model.draw(g,r,f,scale*canvas,dib,{v[4],v[5]},art->pixel.get());
-    if(k<.02f) return;
+    if(leo || k<.02f) return;
     if(art->pixel && (s==Scene::Read || s==Scene::Gift || s==Scene::Lantern ||
                       s==Scene::Kiss || s==Scene::Sparkler || s==Scene::Cheer)) {
         art->pixel->props=true;art->pixel->desk=s==Scene::Read;

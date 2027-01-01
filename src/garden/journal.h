@@ -27,6 +27,14 @@ inline std::wstring memory(const Entry& e){
     case Kind::ReunionGift:return L"重逢那天，我把"+itemName(e)+L"递给了你";
     case Kind::Touch:return e.detail==0?L"你摸了摸我的头":e.detail==1?L"你轻轻碰了碰我的脸":L"我们牵了一会儿手";
     case Kind::Focus:return L"和你一起专注了 "+std::to_wstring(e.detail?e.detail:25)+L" 分钟";
+    case Kind::Play:
+        if(e.detail==3)return L"我们在花园里打了一场羽毛球";
+        return e.detail==0?L"和你玩了一会儿抛接球":e.detail==1?L"你猜了猜草莓藏在哪只手":L"我们看了一场花瓣雨";
+    case Kind::Theatre:
+        return e.detail==0?L"我为同伴画了一张像":e.detail==1?L"我送给同伴一朵花":L"我们一起追着蝴蝶跑";
+    case Kind::Milestone:
+        return e.detail==0?L"相伴一周，送你一封手写信":e.detail==1?L"相伴三十天，送你一个花环":
+               e.detail==2?L"相伴百日，送你一幅纪念画":L"相伴 365 天，和你翻开回忆册";
     case Kind::Reunion:return L"好久不见，今天又见到你了";
     case Kind::Social:return e.detail==int(Act::Dance)?L"我们一起跳了支舞":e.detail==int(Act::Share)?L"我们分了一颗草莓":L"我们隔着花园招了招手";
     case Kind::Care:return e.detail==int(Act::Water)?L"给你递了一杯水":e.detail==int(Act::Night)?L"和你道了晚安":L"给你带了一束花";
@@ -48,6 +56,7 @@ struct Page {
 
     std::optional<Entry> detail;
     static constexpr int capacity=3;
+    static bool backHit(int x,int y){return x>=0 && x<64 && y>=0 && y<38;}
     int adjacent(const State& s,int today,int dir)const{
         int from=date?date:today;
         int dst=dir>0 && from<today?today:0;
@@ -71,7 +80,7 @@ struct Page {
     }
     void select(const State& s,int today,int x,int y){
         if(y<38){
-            if(x>=166 && x<232)detail.reset();
+            if(backHit(x,y))detail.reset();
             return;
         }
         if(detail)return;
@@ -127,6 +136,12 @@ class Journal:private Layer {
     }
     void click(int x,int y){
         if(x>=232 && y<38){close();return;}
+        if(Page::backHit(x,y) && !page.detail){
+            HWND owner=GetWindow(window,GW_OWNER);
+            close();
+            if(owner)SendMessageW(owner,backToMenu,0,0);
+            return;
+        }
         if(!page.detail && y>=42 && y<72 && state->level.size()>6)
             MessageBoxW(window,state->level.c_str(),L"好感等级",MB_OK);
         wheel=0;
@@ -144,6 +159,7 @@ class Journal:private Layer {
         present(window,pos,255);
     }
 public:
+    static constexpr UINT backToMenu=WM_APP+73;
     static constexpr int width=268,height=268+summaryHeight;
     unsigned pageTurns()const{return turns;}
     ~Journal(){if(window)DestroyWindow(window);}
@@ -214,10 +230,11 @@ public:
         };
         box(6,0,width-12,height,ink);box(0,6,width,height-12,ink);
         box(3,38,width-6,height-46,paper);box(8,height-8,width-16,5,paper);
-        flower(19,19,3,paper);
-        text(34,6,135,pg.detail?L"这段回忆":L"艾玛的陪伴日记",white,1);
-        if(pg.detail)pill(172,7,54,24,0xff38695b);
-        if(pg.detail)text(172,7,54,L"返回",0xffffdf97,0,true);
+        pill(7,7,54,24,0xff38695b);
+        for(int k=0;k<4;++k)for(int sign:{-1,1})box(12+2*k,18+sign*2*k,2,2,paper);
+        box(13,18,12,2,paper);
+        text(25,7,34,L"返回",paper,-1,true);
+        text(64,6,width-128,pg.detail?L"这段回忆":L"艾玛的陪伴日记",white,1,true);
         text(231,6,32,L"×",paper,1,true);
 
         // Keep the essentials on every diary page, including individual memories.
@@ -230,9 +247,9 @@ public:
         text(badgeX,40,badgeWidth,days,ink,1,true);
         text(badgeX+badgeWidth+1,42,18,L"天",muted,-1,true);
         auto gauge=[&](int x,const wchar_t* label,int value,ARGB color){
-            text(x,63,53,std::wstring(label)+L" "+to_wstring(value),ink,-1);
-            box(x+55,72,59,7,0xffcbdac3);
-            if(value>0)box(x+55,72,std::max(1,59*value/100),7,color);
+            text(x,63,62,std::wstring(label)+L" "+to_wstring(value),ink,-1);
+            box(x+63,72,51,7,0xffcbdac3);
+            if(value>0)box(x+63,72,std::max(1,51*value/100),7,color);
         };
         gauge(12,L"好感",s.xp,0xffdf7d70);
         gauge(139,L"饱腹",s.satiety,0xffe6a038);

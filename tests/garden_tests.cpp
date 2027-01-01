@@ -19,6 +19,81 @@ using namespace Gdiplus;
 namespace {
 constexpr Area area{-1920,0,0,1032};
 
+void familyApproach(){
+    using family::Approach;
+    using family::Square;
+    auto same=[](Square a,Square b){
+        return a.x==b.x && a.y==b.y && a.size==b.size;
+    };
+    auto inside=[](Square s){
+        return s.x>=area.left && s.x+s.size<=area.right && s.y>=area.top && s.bottom()<=area.bottom;
+    };
+    for(int e:{84,168,252,336})for(int l:{105,210,315,420})for(bool right:{false,true}){
+        Square child{right?-e:area.left,6,e},father{right?area.left:-l,area.bottom-l,l};
+        Approach a(area,child,father);
+        assert(a.mirror==right && a.travel>0 && a.length()<20);
+        assert(same(a.sample(0,false).box,child) && same(a.sample(0,true).box,father));
+        assert(inside(a.stage) && inside(a.mark) && inside(a.beside));
+        assert(a.beside.bottom()==father.bottom() && (a.beside.center()>father.center())==right);
+        float last=0;
+        for(float t=0;t<a.arrival;t+=1.f/120){
+            float q=a.progress(t);
+            assert(q>=last && q<=1 && q-last<.035f);
+            last=q;
+        }
+        auto half=a.sample(.13f+a.travel/2,false);
+        assert(half.jog>.9f && std::abs(2*half.box.x-a.mark.x-child.x)<=1);
+        assert(a.together(a.arrival) && !a.together(a.end()));
+        assert(a.sample(a.end(),true).release && a.sample(a.end(),false).release);
+        assert(same(a.sample(a.length(),false).box,a.beside));
+        assert(same(a.sample(a.length(),true).box,father));
+        // Repeat at unequal zoom levels without running backwards.
+        Approach again(area,a.beside,father);
+        assert(again.travel==0 && same(again.beside,a.beside));
+        assert(again.motion(again.arrival)==0 && again.end()==again.arrival+family::duration);
+    }
+    // Leo is already lowering his knee while she is running. Both
+    // windows must join the same clip without replaying the invitation.
+    for(int distance:{275,550,1490})for(bool right:{false,true}){
+        Approach a(area,{right?-300:-300-distance,410,252},
+                        {right?-300-distance:-300,347,315});
+        assert(a.travel>0 && a.mirror==right);
+        auto face=a.sample(.2f,true);
+        assert((right?-face.turn:face.turn)>.35f && !face.release);
+        assert(a.sample(a.travel,true).pose>0 && a.sample(a.travel,false).jog>0);
+        assert(a.motion(a.travel+.1f)>0 && a.motion(a.arrival)<=1.f);
+        float last=0;
+        for(float t=0;t<a.end();t+=1.f/120){
+            assert(a.motion(t)>=last && a.motion(t)-last<.009f);
+            last=a.motion(t);
+        }
+        for(bool parent:{false,true}){
+            auto s=a.sample(a.arrival-.001f,parent);
+            assert(s.pose>.999f && s.mirror==right);
+            assert(std::abs(a.motion(a.arrival)-s.motion)<.002f);
+        }
+    }
+    // Entering the shared canvas must not magnify either desktop model,
+    // even when DPI rounding affects the two window widths differently.
+    for(int zoom:{50,75,100,125,150,200})for(int dpi:{96,120,144,168,192}){
+        int e=MulDiv(defaultSize*zoom,dpi,9600),l=MulDiv(leoSize*zoom,dpi,9600);
+        Approach a({0,0,3840,960},{40,960-e,e},{2050,960-l,l});
+        float foot=family::padY+508+25*a.view.leo+a.view.offsetY;
+        assert(std::abs(a.stage.y+foot*a.stage.size/family::field-(960-.032f*l))<1);
+        for(bool parent:{false,true}){
+            for(float t:{0.f,a.arrival-.2f,a.arrival,a.end()-.02f,a.end()+.2f,a.length()}){
+                auto s=a.sample(t,parent);
+                float projected=s.stage*(parent?s.view.leo:s.view.emma)*canvas/(family::field*modelScale);
+                assert(std::abs(projected-s.native)<.001f);
+            }
+        }
+    }
+    Approach corner(area,{-1850,860,168},{-1920,0,210});
+    assert(corner.mirror && inside(corner.stage) && inside(corner.beside));
+    Approach overlap(area,{-1880,800,168},{-1870,780,210});
+    assert(overlap.mirror && overlap.travel==0 && overlap.beside.center()>overlap.leo.center());
+}
+
 void seatedVolume(){
     // Sample the same waist, hip and knee sections during the descent.
     // A single linear shear used to collapse the two outer skirt tiers.
@@ -502,6 +577,21 @@ void pixelChecks(Painter& artist) {
                 return r>119 && g>139 && b>160;
             })>=2);
         }
+        if(width==504){
+            // Frontal cheek span at the smile, below it and near the
+            // chin. Ignore dark braids, lip stitches and the neck.
+            auto span=[&](int y){
+                int left=280,right=214;
+                for(int x=215;x<280;++x){
+                    unsigned p=pixels[y*width+x];
+                    int r=p>>16&255,g=p>>8&255;
+                    if(r>132 && r-g<67){left=std::min(left,x);right=x;}
+                }
+                return right-left+1;
+            };
+            assert(std::abs(span(126)-47)<=1 && std::abs(span(130)-41)<=1);
+            assert(std::abs(span(134)-32)<=1 && std::abs(span(138)-20)<=1);
+        }
         float areaScale=float(width*width)/(504*504);
         assert(count(205,30,288,57,[](int r,int g,int b){return r>192 && g>154 && r>b+18;})>500*areaScale);
         assert(count(194,145,325,222,[](int r,int g,int b){return r>155 && g>160 && b>170;})>1500*areaScale);
@@ -512,6 +602,80 @@ void pixelChecks(Painter& artist) {
         assert(count(209,419,291,466,[](int r,int g,int b){return r>b+27 && g>b+12 && r>105;})>80*areaScale);
     }
     puts("PASS: Classic woven hat, buttons, cross stitches, shirt, bib, flask, patch, case, laces, alpha and 11 sizes");
+}
+
+void classicHugProfile(Painter& artist) {
+    Painter father(L"resources/garden/emma.png");
+    father.pixelStyle(true);
+    father.costume(Costume::Leo);
+    artist.pixelStyle(true);
+    artist.costume(Costume::Classic);
+    // The step toward Leo at frame 842 has a clear gap in front of
+    // the face. Measure the outer contour in the full family canvas.
+    constexpr int n=int(family::field);
+    std::vector<unsigned> pixels(n*n);
+    for(bool right:{false,true}) {
+        assert(artist.embrace(father,pixels.data(),n,family::seconds(842),right));
+        auto solid=[&](int x,int y){return pixels[y*n+(right?n-1-x:x)]!=0;};
+        auto edge=[&](int y,int start=217){
+            for(int x=start;x>=start-37;--x)
+                if(solid(x,y))return x;
+            return -1;
+        };
+        int brow=edge(193),root=edge(199),tip=edge(213),base=edge(220);
+        int lip=edge(224),chin=edge(233);
+        assert(brow>=195 && std::abs(root-brow)<=2);
+        assert(tip-root>=7 && tip-root<=11 && tip-base>=4);
+        assert(lip>=base && lip<tip-2 && chin>=198 && chin<=lip-2);
+        assert(edge(238)<chin);
+
+        // The fringe sits ahead of the forehead. The chin has a short
+        // front and turns gently up toward the braid in the level view.
+        assert(artist.embrace(father,pixels.data(),n,family::seconds(856),right));
+        int nose=edge(210,355),mouth=edge(220,355),front=edge(230,355);
+        int fringe=edge(178,355),forehead=edge(195,355);
+        assert(fringe-forehead>=4 && std::abs(fringe-nose)<=3);
+        assert(nose-mouth>=4 && nose-mouth<=7 && mouth-front>=2 && mouth-front<=5);
+        for(int y=227;y<=231;++y)assert(std::abs(edge(y,355)-front)<=1);
+        auto bottom=[&](int x){
+            for(int y=238;y>=228;--y)if(solid(x,y))return y;
+            return -1;
+        };
+        int pad=bottom(nose-14);
+        assert(pad>=233 && pad<=235);
+        for(int dx=12;dx<=20;++dx)assert(std::abs(bottom(nose-dx)-pad)<=1);
+        assert(bottom(nose-9)>=pad-4 && bottom(nose-9)<=pad-2);
+        assert(bottom(nose-20)<pad && bottom(nose-12)<pad);
+
+        // At first contact the glove hides the far corner. Sample the
+        // exposed half of the tilted lip, away from the white glove.
+        assert(artist.embrace(father,pixels.data(),n,family::seconds(876),right));
+        int lipInk=0,teeth=0;
+        for(int x=356;x<=360;++x)for(int j=0;j<2;++j) {
+            int y=258+(x-356)/2+j;
+            unsigned p=pixels[y*n+(right?n-1-x:x)];
+            int red=(p>>16)&255,green=(p>>8)&255;
+            lipInk+=green<123 && red>green+18;
+            teeth+=green>155;
+        }
+        assert(lipInk>=5 && teeth<=2);
+
+        // Follow the exposed cheek against the white collar, above
+        // the glove. The jaw should turn progressively under the lip.
+        auto jawEdge=[&](int y){
+            for(int x=336;x<356;++x){
+                unsigned p=pixels[y*n+(right?n-1-x:x)];
+                int r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+                if(r>107 && r>g+8 && r>b+4)return x;
+            }
+            return 356;
+        };
+        int upper=jawEdge(244),middle=jawEdge(250),lower=jawEdge(256),baseChin=jawEdge(262);
+        assert(upper>=337 && upper<=340 && middle>=340 && middle<=342);
+        assert(lower>=343 && lower<=345 && baseChin>=348 && baseChin<=350);
+        assert(middle-upper<=lower-middle && lower-middle<baseChin-lower);
+    }
+    puts("PASS: Classic hug from both sides, fringe, brow, nose, tucked jaw and closed smile");
 }
 
 void wardrobeChecks(Painter& artist) {
@@ -1888,6 +2052,68 @@ void chuqingChecks(Painter& artist) {
     std::fflush(stdout);
 }
 
+void leoChecks(Painter& artist) {
+    artist.pixelStyle(true);
+    artist.costume(Costume::Leo);
+    std::vector<double> render;
+    int clipped=0;
+    for(int n:{158,210,315}){
+        std::vector<unsigned> px(n*n),initial;
+        Bitmap surface(n,n,4*n,PixelFormat32bppPARGB,reinterpret_cast<BYTE*>(px.data()));
+        Graphics g(&surface);
+        g.ScaleTransform(float(n)/canvas,float(n)/canvas);
+        auto sample=[&](Scene scene,double age,int sign){
+            Frame f{};f.live=true;f.scene=scene;f.pose.time=f.pose.age=age;
+            f.pose.facing=sign;f.pose.lean=sign;
+            auto start=std::chrono::steady_clock::now();
+            artist.draw(g,f,px.data());
+            render.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
+            for(int i=0;i<n;++i)if(px[i] || px[(n-1)*n+i] || px[i*n] || px[i*n+n-1]){
+                if(clipped++<6)std::printf("Leo clipped %dpx scene %d at %.2f facing %d, edge %d\n",n,int(scene),age,sign,i);
+                break;
+            }
+        };
+        int movement=0,highest=n,lowest=0;
+        for(int frame=0;frame<80;++frame){
+            sample(Scene::Idle,frame/20.,1);
+            if(!frame)initial=px;
+            int top=n,left=n,right=0,foot=0,teeth=0,changes=0;
+            for(int i=0;i<n*n;++i){
+                unsigned c=px[i];
+                if(!c)continue;
+                assert((c>>24)==255);
+                int x=i%n,y=i/n;
+                if(y<n/5 && c!=initial[i])++changes;
+                if(x<n*2/5 && y>n*3/4 && (c>>16&255)>180 && (c&255)>140)++teeth;
+                top=std::min(top,y);foot=std::max(foot,y);
+                if(y>n/4 && y<n/2){left=std::min(left,x);right=std::max(right,x);}
+            }
+            // Broad shoulders, shark mouth and a narrow, steady stance.
+            assert(right-left>n*.43 && right-left<n*.62 && teeth>3);
+            assert(foot>n*.945 && top<n*.085 && top>n*.015);
+            // Exclude the swinging shark to the left of the work shoes.
+            for(int y=n*9/10;y<n;++y) {
+                int from=y*n+n*35/100;
+                assert(std::equal(px.begin()+from,px.begin()+(y+1)*n,initial.begin()+from));
+            }
+            movement=std::max(changes,movement);
+            highest=std::min(top,highest);lowest=std::max(top,lowest);
+        }
+        assert(movement>n/2 && highest<lowest && lowest-highest<n*.035);
+        for(int sign:{-1,1}){
+            for(int j=0;j<=96;++j)sample(Scene::Walk,j*duration(Scene::Walk)/96,sign);
+            for(Scene s:{Scene::Nod,Scene::Carry,Scene::Toss,Scene::Slide,Scene::Land})
+                for(int j=0;j<10;++j)sample(s,j*.17,sign);
+        }
+    }
+    std::sort(render.begin(),render.end());
+    std::printf("Leo %zu frames, %d clipped, rendering ms median %.3f p95 %.3f\n",render.size(),clipped,
+        render[render.size()/2],render[render.size()*95/100]);
+    std::fflush(stdout);
+    assert(!clipped);
+    artist.costume(Costume::Classic);
+}
+
 void frames(Painter& artist,bool pixel=false,bool checkNeck=false,bool sparkles=false) {
     constexpr int size=300;
     std::vector<unsigned> pixels(size*size);
@@ -1950,6 +2176,7 @@ int main(int argc,char** argv) {
     behavior();
     randomActivity();
     gaitChecks();
+    familyApproach();
     runningJoints();
     GdiplusStartupInput input;
     ULONG_PTR token;
@@ -1959,7 +2186,12 @@ int main(int argc,char** argv) {
         deskContact();
         Painter artist(L"resources/garden/emma.png");
         assert(artist.ready());
-        if(argc==2 && std::strcmp(argv[1],"kitty")==0){
+        if(argc==2 && std::strcmp(argv[1],"classic")==0){
+            pixelChecks(artist);
+            classicHugProfile(artist);
+        }else if(argc==2 && std::strcmp(argv[1],"leo")==0){
+            leoChecks(artist);
+        }else if(argc==2 && std::strcmp(argv[1],"kitty")==0){
             kittyChecks(artist);
         }else if(argc==2 && std::strcmp(argv[1],"nymph")==0){
             nymphPerformance(artist);
@@ -1969,6 +2201,7 @@ int main(int argc,char** argv) {
             costume(artist);
             frames(artist);
             pixelChecks(artist);
+            classicHugProfile(artist);
             frames(artist,true,true);
             wardrobeChecks(artist);
             frames(artist,true,true);
@@ -1981,6 +2214,7 @@ int main(int argc,char** argv) {
             nymphPerformance(artist);
             chuqingChecks(artist);
             tulipChecks(artist);
+            leoChecks(artist);
         }
         floatingSleep(artist);
     }

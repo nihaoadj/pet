@@ -1,9 +1,15 @@
 #pragma once
 #include "../preferences.h"
+#include "costume.h"
 #include <array>
 #include <climits>
 
 namespace garden {
+// Scale the canvas at placement and resize together. Both roles still save
+// the same zoom percentage and share the bottom edge on the same monitor.
+inline int roleSize(int id,int zoom,UINT dpi){
+    return MulDiv((isLeo(id)?leoSize:defaultSize)*zoom,dpi,9600);
+}
 // The original pet keeps the original directory. Slot numbers stay stable
 // when a different character leaves, including when slot zero leaves.
 struct Roster {

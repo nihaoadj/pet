@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace garden::companion {
-enum class Kind {Meal,Touch,Focus,Reunion,Care,Social,Gift,ReunionGift};
+enum class Kind {Meal,Touch,Focus,Reunion,Care,Social,Gift,ReunionGift,Play,Milestone,Theatre};
 // Non-cake meals were always written with recipe zero. Distinguish the
 // new drink from legacy sweets without renumbering the other seven foods.
 constexpr int milkTeaRecipe=1;
@@ -29,6 +29,7 @@ struct State {
     int xp=0,satiety=60,firstDay=0;
     uint64_t drainMs=0,totalMeals=0,totalFocus=0,totalTouches=0;
     uint64_t totalFocusMs=0;
+    int milestone=0; // Highest delivered gift, independent of the rolling diary.
     void addFocusTime(uint64_t elapsed){
         totalFocusMs+=std::min(elapsed,UINT64_MAX-totalFocusMs);
     }

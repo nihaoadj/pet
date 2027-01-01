@@ -1,6 +1,7 @@
 #pragma once
 #include "motion.h"
 #include "pixel.h"
+#include "family_approach.h"
 #include <windows.h>
 #include <objidl.h>
 #include <gdiplus.h>
@@ -51,6 +52,7 @@ public:
     struct Vertex {float x,y,z,u,v,h;};
     struct Face {Vertex a,b,c; unsigned material;};
     static constexpr int texWidth=512,texHeight=1024;
+    static constexpr int leoWidth=320,leoHeight=368+128;
     static constexpr int classicWidth=448,classicHeight=1008;
     static void prepareClassicMap(std::vector<unsigned>& pixels);
     static constexpr int wilisWidth=416,wilisSide=416,wilisBack=wilisSide+416;
@@ -75,6 +77,13 @@ public:
     std::vector<Face> standingMesh();
     static ArmPose armPose(const Rig& r,int side);
 private:
+    struct Leo;
+    const family::Motion* familyPose=nullptr;
+    const family::Step* meeting=nullptr;
+    void familyView(bool father);
+    void familyBody(Rig& r);
+    void familyLeg(int i,P& hip,P& knee,P& ankle,float& angle);
+    void familyArm(int i,P& shoulder,P& elbow,P& wrist,P& fingers);
     std::vector<Face>* recording=nullptr;
     PixelArt* pixel=nullptr;
     bool inFront=false;
@@ -176,7 +185,7 @@ private:
     void kittyArms(const Rig& r,int index,P shoulder,P& elbow,P& wrist,P& fingers);
     void kittyBag(P anchor,float amount,float roll,float pitch,float yaw);
     void windUpToy(float time);
-    float stageTime=0,classicSmile=0;
+    float stageTime=0,classicSmile=0,classicProfile=0,classicLookUp=0,playSmile=0;
     auto classicPose(const Rig& r) const;
     void classicHead(const Rig& r);
     template<class Top> void classicShirt(Top top,const Rig& r);
@@ -203,9 +212,11 @@ private:
     template<class Top,class Skirt> void nymphOutfit(Top top,Skirt skirt,const Rig& r);
     template<class Transform> void garland(Transform at,float k);
     void head(const Rig& r);
-    void outfit(const Rig& r);
+    void outfit(const Rig& r,float crouch=0);
     void legs(const Rig& r,const Frame& f);
     void arms(const Rig& r,const Frame& f);
+    void playArm(const play::Pose& pose,const Rig& r,int i,P& shoulder,P& elbow,P& wrist,P& fingers);
+    void playProp(const play::Pose& pose,const P (&hands)[2]);
     void restProps(const Rig& r);
     P mouth{},trayCenter{},trayHand{},toolHand{};
     V giftCenter{};
@@ -236,8 +247,11 @@ private:
     void drawGrip(const Handle& handle,P wrist,P tip,float weight,bool stick,const Rig& r,const Frame& f);
 public:
     void init(Gdiplus::Bitmap& image);
+    bool embrace(Model& father,PixelArt& child,PixelArt& parent,unsigned* dst,int width,float age,bool fromRight,family::View camera);
+    void approach(PixelArt& style,unsigned* dst,const family::Step& step);
     bool ready() const {return !texture.empty();}
     V grip[2]{},deskOrigin{},faceCenter{};
+    play::Palms palms{};
     bool live=false;
     const ArmPose& freeArm() const {return displayedArm[1];}
     int contact(float x,float y) const;

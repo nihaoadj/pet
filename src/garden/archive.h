@@ -128,8 +128,8 @@ public:
         DeleteFileW(store.temp.c_str());
         DeleteFileW(emergency.c_str());
         auto marker=root+L"\\last-build";
-        if(!sameBuild(marker)){
-            // Keep the original bytes (including EMMA01..03) before migration.
+        if(!sameBuild(marker) || (status==Load::Loaded && bytes.compare(0,6,"EMMA05")<0)){
+            // Keep the original bytes (including EMMA01..04) before migration.
             if(status==Load::Loaded && !backup(L"upgrade-",bytes))return Load::Error;
             if(!Store::write(marker,root+L"\\version.tmp",GARDEN_RELEASE))return Load::Error;
         }

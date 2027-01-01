@@ -78,21 +78,35 @@ int main(){
         auto raw=bytes(data);
         Archive a;
         assert(a.open(root,s)==Load::Loaded && s.xp==23 && a.save(s,120));
-        assert(bytes(files(folder,L"upgrade-").at(0))==raw && bytes(data).substr(0,6)=="EMMA04");
+        assert(bytes(files(folder,L"upgrade-").at(0))==raw && bytes(data).substr(0,6)=="EMMA05");
+        s.record(120,Kind::Play,0,3,0,3);
+        assert(a.save(s,120) && bytes(data).substr(0,6)=="EMMA06");
+    }
+    {
+        Archive a;
+        State latest;
+        assert(a.open(root,latest)==Load::Loaded && latest.xp==23);
+        const auto& match=latest.days.at(0).entries.at(0);
+        assert(match.kind==Kind::Play && match.detail==3 && match.costumes==std::vector<int>({0,3}));
     }
     fs::remove_all(folder);
     assert(fs::remove(data) && fs::remove(marker));
     {
         Store legacy;
         assert(legacy.open(root,s)==Load::Fresh);
-        s.xp=35;s.firstDay=120;s.totalFocusMs=9876543210ULL;
+        s.milestone=3;s.xp=35;s.firstDay=120;s.totalFocusMs=9876543210ULL;
         s.record(120,Kind::Touch,42,0);
         assert(legacy.save(s));
     }
     auto original=bytes(data);
+    // The build distributed before doubles uses EMMA05 and the same
+    // public release label. Its save still needs an upgrade backup.
+    assert(original.substr(0,6)=="EMMA05");
+    std::ofstream(marker)<<"1.2.2.0";
     {
         Archive a;
         assert(a.open(root,s)==Load::Loaded && !a.recovered);
+        assert(bytes(marker)==GARDEN_RELEASE);
         auto upgrades=files(folder,L"upgrade-");
         assert(upgrades.size()==1 && bytes(upgrades[0])==original);
         assert(s.days[0].entries[0].costumes[0]==42);
@@ -111,7 +125,7 @@ int main(){
         assert(bytes(files(folder,L"daily-2").back())!=bytes(data));
         std::ofstream(root/L"bad.dat")<<"invalid";
         assert(a.importFrom(root/L"bad.dat",s,120)==Transfer::Invalid && s.xp==41);
-        std::ofstream(root/L"future.dat")<<"EMMA05";
+        std::ofstream(root/L"future.dat")<<"EMMA07";
         assert(a.importFrom(root/L"future.dat",s,120)==Transfer::Newer && s.xp==41);
         auto unchanged=bytes(data);
         assert(fs::create_directory(temp));
@@ -144,12 +158,12 @@ int main(){
     assert(fs::remove(data));
     {
         Archive a;
-        assert(a.open(root,s)==Load::Loaded && a.recovered && s.totalFocusMs==9876543210ULL);
+        assert(a.open(root,s)==Load::Loaded && a.recovered && s.milestone==3 && s.totalFocusMs==9876543210ULL);
     }
-    std::ofstream(data)<<"EMMA05";
+    std::ofstream(data)<<"EMMA07";
     {
         Archive a;
-        assert(a.open(root,s)==Load::Newer && !a.save(s,120) && bytes(data)=="EMMA05");
+        assert(a.open(root,s)==Load::Newer && !a.save(s,120) && bytes(data)=="EMMA07");
     }
     fs::copy_file(copy,data,fs::copy_options::overwrite_existing);
     for(int i=0;i<4;++i){

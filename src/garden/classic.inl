@@ -67,54 +67,90 @@ auto Model::classicPose(const Rig& r) const {
 void Model::classicHead(const Rig& r) {
     auto pose=classicPose(r);
     auto g=r.gait;
-    classicSmile=g.run?smooth(g.weight):0;
+    classicSmile=std::max(g.run?smooth(g.weight):0.f,playSmile);
+    // Keep the welcoming smile in profile, then relax it before the
+    // glove reaches her cheek. The release uses the resting portrait.
+    if(familyPose)classicSmile*=1-familyPose->ease(855,865);
+    P facing=turn.yaw(pose({0,0,1})-pose({0,0,0}));
+    classicProfile=smooth((.84f-std::abs(facing.z))/.64f);
+    classicLookUp=smooth((-facing.y-.07f)/.21f);
     constexpr float sx=.373f,sy=.354f;
     auto face=[&](float u,float v,float z) {
         return pose({(u-220)*sx,(v-351)*sy+1,z});
     };
-    // The 38 s portrait sets the width. The 32.84 s profile sets the
-    // depth of the forehead, cheekbone, lips and underside of the jaw.
-    // Keep the portrait coordinates independent of the jaw silhouette.
-    // The last two columns widen and lift the chin in portrait pixels.
-    struct Slice {float v,left,right,axis,depth,widen=0,lift=0;};
+    // Keep the 38 s portrait landmarks. In the 32.84 and 34.68 s views
+    // the bridge curves out from a recessed root, then turns sharply
+    // under the tip. Shape this ridge separately from the cheek arc.
+    // Front is the depth at the midline before adding the relief.
+    struct Slice {float v,left,right,axis,front,relief=0,widen=0,lift=0;};
     static constexpr Slice rows[]{
-        {107,207,231,0,19},{127,151,287,0,32},{145,128,307,1,39},
-        {161,116,319,1,43},{179,117,320,2,44},{191,123,316,3,43.5f},
-        {204,126,313,3,43},{218,128,311,4,41.5f},{225,130,309,4,41.5f},
-        {237,131,308,5,40.6f},{247,132,307,5,41},{258,134,305,6,40.4f},
-        {267,136,303,8,38.5f},{274,137,301,9,37.4f},{280,139,299,10,36},
-        {286,142,296,11,34.7f},{292,146,292,12,33.4f},{301,152,286,14,31.3f,1},
-        {309,159,279,16,29,2},{316,167,271,18,26.3f,3,.3f},
-        {324,176,263,20,23,4,1},{331,185,254,22,20.3f,5,1.6f},
-        {339,196,244,25,16.5f,6,2},{345,204,236,28,12,5,2.5f},
-        {349,213,228,31,6.6f,4,2.9f},{351,220,220,33,0,0,3}
+        {107,207,231,0,19},{127,151,287,0,32},{145,128,307,1,40},
+        {161,116,319,1,44},{179,117,320,2,46.8f},{191,123,316,3,47.4f},
+        {204,126,313,3,46.9f},{218,128,311,4,45.5f,.2f},{225,130,309,4,45.2f,.6f},
+        {237,131,308,5,45.3f,1.5f},{247,132,307,5,45.1f,2.8f},
+        {258,134,305,6,45.1f,4.6f},{267,136,303,8,45.1f,6.4f},
+        {273,137,301,9,45,7.6f},{275,138,300,9,45,7.7f},
+        {278,139,299,10,44.9f,6.7f},{283,140,298,10,44.7f,3.4f},
+        {288,143,295,11,44.3f,1.2f},{292,146,292,12,44,1.2f},
+        {301,152,286,14,43.4f,2.1f,1},{306,156,282,15,43,2.78f,1.5f},
+        {309,159,279,16,42.7f,1.8f,2},{313,163,275,17,42.3f,2.05f,2.5f},
+        {316,167,271,18,41.8f,1.6f,3,.3f},{322,174,265,19,40.25f,.8f,4,.8f},
+        {326,179,261,20,39.8f,.4f,4,1.3f},{332,186,253,21,39.7f,.4f,5,2},
+        {338,195,245,23,39.3f,.2f,6,2.5f},{343,202,238,25,38.35f,0,6,3},
+        {347,208,232,27,36.9f,0,5,3.4f},{350,214,226,28,34.7f,0,3,4.1f},
+        {351,220,220,29,29,0,0,4.6f}
     };
-    // Front and underside share the same rounded edge. Localise the
-    // flare to the outer cheeks until it passes below the lip corners.
+    // Keep the portrait contour through small idle turns. A downward
+    // tilt during the hug also reduces facing.x, so keep its authored
+    // jaw throughout contact and blend with the same pose on entry/exit.
+    const float contact=familyPose?(meeting?meeting->pose:1.f):0.f;
+    const float jawTurn=blend(smooth((std::abs(facing.x)-.16f)/.42f),1.f,contact);
+    const float tucked=familyPose?smooth((facing.y-.07f)/.32f):0.f;
     auto cheek=[&](Slice h,float u,float x,float depth) {
         float offset=h.widen*x*blend(x*x,1.f,smooth((h.v-308)/24));
-        return face(u+offset,h.v-h.lift,depth);
+        float jaw=jawTurn*14*smooth((h.v-275)/70)*smooth((34-depth)/19);
+        // With the chin tucked, the rising underside of the profile
+        // cuts into the near cheek. Carry the cheek pad into the jaw
+        // and taper it out before the centre of the chin.
+        float pad=tucked*smooth((h.v-285)/45)*smooth((351-h.v)/14);
+        offset+=8*x*pad;
+        jaw-=pad*(.38f*jaw+2.f*x*x);
+        // Both sides of the rim follow the original three-pixel lift
+        // from just below the lip to the bottom of the 38 s portrait.
+        float portraitLift=3.f*std::clamp((h.v-312)/39,0.f,1.f);
+        float lift=blend(portraitLift,h.lift,jawTurn);
+        return face(u+offset,h.v-lift-jaw,depth);
     };
     part(PixelArt::Face);
-    surface<64>(int(std::size(rows)),classicVideo,[&](int j,float x,float z) {
+    surface<96>(int(std::size(rows)),classicVideo,[&](int j,float x,float z) {
         auto h=rows[j];
         float u=blend(h.left,h.right,(x+1)*.5f),v=h.v;
         float dx=u-220;
         auto dome=[](float a,float b){return std::max(0.f,1-a*a-b*b);};
-        // Wrap the buttons round the skull. A common arc for temple,
-        // orbit and cheek avoids a ledge directly below the near eye.
-        float fullness=.53f+.05f*smooth((v-230)/44);
-        float depth=h.axis+h.depth*z*(1+fullness*(1-z));
+        // Set the buttons into the orbit. The upper cheek comes forward
+        // below the stitches, then recedes toward the corners of the lips.
+        float fullness=.18f+.32f*smooth((204-v)/37)-.35f*smooth((v-265)/55);
+        float depth=h.axis+(h.front-h.axis)*z*(1+fullness*(1-z));
         float eyeX=std::abs(dx)-50;
         float button=dome(eyeX/32,(v-223)/33);
-        depth=blend(depth,41.2f-.209f*eyeX+1.05f*button,smooth(button*3.8f));
-        depth+=4.5f*dome(dx/18,(v-264)/47)+2.25f*dome(dx/16,(v-275)/12);
-        depth+=.94f*dome(dx/33,(v-307)/12);
+        depth=blend(depth,36.25f-.187f*eyeX+1.2f*button,smooth(button*3.8f));
+        float malar=dome((std::abs(dx)-48)/37,(v-266)/38);
+        depth+=1.4f*malar*malar;
+        float radius=blend(21.f,39.f,smooth((v-282)/16));
+        float midline=dome(dx/radius,0);
+        depth+=h.relief*midline*midline;
+        depth+=1.25f*dome((std::abs(dx)-12)/9,(v-281)/8);
         float shadeJaw=smooth((v-284)/48)*smooth((.85f-z)/.79f);
+        // Toward the chin the UV rows get narrower. Use physical depth
+        // for the turning shadow so it cannot curl back up into a stripe.
+        float under=classicProfile*(.51f*smooth((v-295)/46)*smooth((40-depth)/15)
+                                    +.21f*smooth((v-341)/10));
+        float bounce=classicProfile*.62f*smooth((depth-33)/7)*smooth((v-320)/10)*smooth((346-v)/8);
         float chin=smooth((v-319)/31);
+        under+=tucked*(.115f*smooth((v-315)/35)+.10f*shadeJaw);
         return original(cheek(h,u,x,depth),u-.016f*dx,v-2*smooth((v-294)/51),
-                        1.01f-.32f*shadeJaw-.14f*chin*z);
-    },16);
+                        1.01f-.32f*shadeJaw-.14f*chin*z-under+bounce);
+    },24);
     // The underside turns away from the light. Giving it its own
     // material keeps the portrait's cheek highlight off the jaw line.
     surface<32>(int(std::size(rows))-9,0xc49c9d,[&](int j,float x,float z) {
@@ -138,6 +174,25 @@ void Model::classicHead(const Rig& r) {
     });
     for(float d:{-1.f,1.f}) {
         auto at=[&](float x,float y,float z){return pose({x*d,y,z});};
+        // In the 32.84 s view three sweeps of plait project past the
+        // forehead. Meet just left of centre and roll under the brim,
+        // following the part in the portrait down to each side lock.
+        for(int k=0;k<3;++k) {
+            surface<16>(19,classicVideo,[&](int j,float a,float b) {
+                float t=j/18.f;
+                float x=blend(-9.f-1.4f*d,36*d,t);
+                float sweep=1-(1-t)*(1-t);
+                float h=blend(-76.f,-54.3f,sweep)-5.9f*k;
+                h=std::max(h,-76.f+2.2f*sweep);
+                float z=47+(3.3f+1.85f*k)*smooth(t/.31f)-.0165f*x*x;
+                if(d<0)z+=2.1f*smooth((t+.1f)/.3f)*smooth((.78f-t)/.44f);
+                float weight=smooth((t+.19f)/.28f)*smooth((1.12f-t)/.24f);
+                float radius=weight*(3.6f+.18f*k);
+                P p{x+.02f*x*radius*b,h-d*radius*a,z+radius*b};
+                return original(pose(p),68+9*a*d+4*b+1.4f*k,458+107*t+6*k,
+                                .77f+.19f*b+.08f*d*a-.03f*k);
+            });
+        }
         // Rolled outer ear and helix from the side crop.
         surface<20>(13,classicVideo,[&](int j,float x,float z) {
             float y=j/6.f-1,k=std::sqrt(std::max(0.f,1-y*y));
@@ -159,6 +214,7 @@ void Model::classicHead(const Rig& r) {
                 // gap from the lip to the ear during the toolbox lift.
                 float swept=g.weight*(5+2.2f*g.trail)+9*r.liftCase;
                 float forward=31-13*t-(8.6f-2*t)*k-t2*swept+1.6f*std::sin(4.8f*t);
+                if(!k)forward-=2.3f*std::sin(.5f*tau*t);
                 // Mirroring a strand must also preserve triangle winding.
                 P p=at(lateral+radius*x*d+d*wave,h,forward+radius*z);
                 // Stay inside the diagonal weave. The gaps between the
